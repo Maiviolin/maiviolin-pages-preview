@@ -1,0 +1,90 @@
+name: Prepare verified public media for v116
+
+on:
+  push:
+    branches: [prepare-v116-media]
+    paths: ['.github/workflows/prepare-preview-media.yml']
+
+permissions:
+  contents: write
+
+jobs:
+  copy-media:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Copy photos and audio after matching the prepared preview
+        shell: python
+        run: |
+          from concurrent.futures import ThreadPoolExecutor
+          from hashlib import sha256
+          from pathlib import Path
+          from time import sleep
+          from urllib.error import URLError
+          from urllib.request import Request, urlopen
+
+          media = [
+              ("audio/archive/schumann-violin-sonata-1.m4a", 13528216, "ca0ad388e256983b7ce17101e643ff4722647a71f4617171be32fae1dbfed1a5"),
+              ("images/album-les-ailes-480.webp", 20784, "c5f5d75fbb521d61e6c4d7d8e1764c15d034d4bb396a89a13ddffcc8f4876c0b"),
+              ("images/album-les-ailes-734.webp", 34326, "a51a6506ec3da04ce465b92eaae08213533fae61ca2d242f8b4bf1e00fc70d1c"),
+              ("images/album-les-ailes.jpeg", 267561, "cc45884082cce5890775255415c741c1e2321f2946fcdc28280c84389b5e751b"),
+              ("images/archive/gallery/01.jpg", 149368, "5fc3398cdd4541f18a48e4b17043765e08c0d749d0ab46d5da3982056d0d976f"),
+              ("images/archive/gallery/02.jpg", 131880, "a78a94c431402a399a978763f4463d42288086e4c5d6467f9316147e0cd24ed0"),
+              ("images/archive/gallery/03.jpg", 106182, "c1b3650240136852e05d4ecc74570592fda0e0e73eb667183c6f0289a9a94290"),
+              ("images/archive/gallery/04.jpg", 91902, "89d55cc3a3f1e6f414b7654fbe9b50981b1ecae97293f416327e632fc1927073"),
+              ("images/archive/gallery/05.jpg", 84689, "acda8c768f2b466c84ceefe2ebfb122b06a1f0884aa29fe8c1141f6939142ad6"),
+              ("images/archive/gallery/06.jpg", 2804947, "08c03e17b7a0941971e7349eada1aeb9aab7adc36feb219aa7e03ee5384fe6f8"),
+              ("images/archive/gallery/07.jpg", 129091, "48642622e5d42c9cbb36102cc8492bb577d7673f01f7b5104f3a69ff661f4ded"),
+              ("images/archive/gallery/08.jpg", 1365601, "255fed2567054002b3b47aa19ec4c2deb324d953a40fb9c529e01a5d65ac899d"),
+              ("images/archive/gallery/09.jpg", 1899267, "03e1cd3bb5ecbb3e3f5a227d00cf557ed9f9cc4a895601d5b1f09002cf418c71"),
+              ("images/fan-club-yukiko-shibuya.jpg", 232427, "bf8cc542de4c66dab217fe1099cc72c66e06a3610581a8c5f44f7896b56126b3"),
+              ("images/mai-suzuki-hero-1600.webp", 39932, "cfe7609bdd82fb4d274f2da00fc3dc7230ff7476cf834fc9cfbc68cf0c4c72bb"),
+              ("images/mai-suzuki-hero-2560.webp", 80372, "d2c7accb4dda01cd1b1c8c4b64482bf84369e6d216464e02f69e14f014037aad"),
+              ("images/mai-suzuki-hero-960.webp", 20858, "82c26aca099b9424ad7dfd06cfae7cd58489ffa3a376985d730c07c527bbf350"),
+              ("images/mai-suzuki-hero.jpg", 159848, "f8bd57440bfd1a5725db7f1bbd53a43bba7e69987bdd0dcd49b399d0b8669207"),
+              ("images/mai-suzuki-outdoor.jpg", 316035, "e6a78bc7bf8d62dfb174e76a5ace376c2fa7c822152f75ac4d1d92dae9450f1c"),
+              ("images/mai-suzuki-portrait.jpg", 914118, "b6159ec87f6e322fc0adc3de93f3c3ec204d3af5899599e7127c1102baea3d99"),
+              ("images/mai-suzuki-profile-2024-1200.webp", 66638, "0ede7e2caa665e2f2e224755ea1d2539e086f8333a113660ca42da717232322c"),
+              ("images/mai-suzuki-profile-2024-1800.webp", 120088, "4bbff6abd9a4582d6bc9f7f767bb827c52a8d440627ca75a3abdfcecc0c7626c"),
+              ("images/mai-suzuki-profile-2024-720.webp", 31808, "dfb3365dba38f825ef8973f978b93153cb8fd78c36d907d4eccf1555a7586bf0"),
+              ("images/mai-suzuki-profile-2024.jpg", 260263, "58b529762932f4c7815e6e7878352127f3b4f7fdda20d213d3947ad3df74806b"),
+              ("images/story-europe-anna-futter.jpg", 215787, "c4971c8e81d3444b270e0a63b02db4c088ea34c9dd738bdbac9e205e29bd8ea1"),
+              ("images/story-performance-shoichi-yabuta.jpg", 272821, "29b74d5a918dd77ea809eadbd23f2a6e4514b74006a024a41eae32099cea2c29"),
+              ("images/teaching-yukiko-shibuya.jpg", 1512473, "b3ed0269f2d7c1d9a57f466cfc835755b87c0c672c9fd7f4e7b2841a8980702a"),
+          ]
+
+          def copy_media(entry):
+              name, size, expected = entry
+              request = Request("https://maiviolin.com/" + name,
+                                headers={"Accept-Encoding": "identity", "User-Agent": "MaiSuzuki-Preview/1.0"})
+              for attempt in range(3):
+                  try:
+                      with urlopen(request, timeout=50) as response:
+                          data = response.read(size + 1)
+                      break
+                  except (URLError, TimeoutError):
+                      if attempt == 2:
+                          raise
+                      sleep(2 ** attempt)
+              if len(data) != size or sha256(data).hexdigest() != expected:
+                  raise ValueError(f"Contents changed at {name} ({len(data)} bytes)")
+              path = Path(name)
+              path.parent.mkdir(parents=True, exist_ok=True)
+              path.write_bytes(data)
+              return name
+
+          with ThreadPoolExecutor(max_workers=3) as transfers:
+              for name in transfers.map(copy_media, media):
+                  print("Verified", name)
+
+      - name: Save the verified media to the preparation branch
+        shell: bash
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -- images/ audio/
+          if ! git diff --cached --quiet; then
+            git commit -m "Copy verified public photos and audio for the v116 preview"
+            git push origin HEAD:refs/heads/prepare-v116-media
+          fi
