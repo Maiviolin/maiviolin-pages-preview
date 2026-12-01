@@ -22,7 +22,7 @@ jobs:
           def measure(target):
               region, host, path = target
               settings = {"type":"http", "target":host, "locations":[{"country":region, "tags":["eyeball-network"]}],
-                          "limit":2, "measurementOptions":{"protocol":"HTTPS","request":{"method":"GET","path":path,"headers":{"Range":"bytes=0-127"}}}}
+                          "limit":2, "measurementOptions":{"protocol":"HTTPS","request":{"method":"GET","path":path}}}
               query = urllib.request.Request(endpoint, data=json.dumps(settings).encode(), headers=headers)
               with urllib.request.urlopen(query, timeout=20) as response:
                   number = json.load(response)["id"]
@@ -36,9 +36,9 @@ jobs:
                   probe, outcome = entry["probe"], entry["result"]
                   fields = {k.lower():str(v) for k,v in (outcome.get("headers") or {}).items()}
                   code, mime = outcome.get("statusCode"), fields.get("content-type", "")
-                  size, span = fields.get("content-length", ""), fields.get("content-range","")
-                  image = probe["country"]==region and code in (200,206) and mime.lower().startswith("image/jpeg") and ((span.endswith("/159848") and size=="128") or size=="159848")
-                  print("PHOTO", region, host, probe["network"], code, mime or "-", size or "-", span or "-", "MATCH" if image else "UNCONFIRMED", flush=True)
+                  size = fields.get("content-length", "")
+                  image = probe["country"]==region and code==200 and mime.lower().startswith("image/jpeg") and size=="159848"
+                  print("PHOTO", region, host, probe["network"], code, mime or "-", size or "-", "MATCH" if image else "UNCONFIRMED", flush=True)
           pairs=[(country,host,path) for country in ("HK","CN") for host,path in (("maiviolin.github.io","/maiviolin-pages-preview/images/mai-suzuki-hero.jpg"),("maiviolin.com","/images/mai-suzuki-hero.jpg"))]
           with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
               list(pool.map(measure,pairs))
