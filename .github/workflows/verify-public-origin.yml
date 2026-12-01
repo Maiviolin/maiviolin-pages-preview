@@ -1,0 +1,22 @@
+name: Verify public concert listings against the live official site
+on:
+  push:
+    branches: [prepare-public-sitemap-v116]
+    paths: ['.github/workflows/verify-public-origin.yml', 'tools/public_list.py', 'tools/verify_origin.py']
+permissions:
+  contents: read
+jobs:
+  compare-public-source:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Read only the sitemap and publicly viewable concert pages
+        run: |
+          if ! /usr/bin/python3 -c 'from lxml import html'; then
+            sudo apt-get -qq update
+            sudo apt-get -y -qq install python3-lxml
+          fi
+          /usr/bin/python3 tools/verify_origin.py
