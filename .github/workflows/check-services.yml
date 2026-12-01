@@ -15,7 +15,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: a13ae8c18aaf8ea01201219799b177c73406b3a2
+          ref: b81b8b1c84a7cb2ec2db4850a042bb9fb32233e6
           persist-credentials: false
       - name: Verify public pages, photos, styles, scripts and audio
         shell: python
@@ -60,7 +60,7 @@ jobs:
               assert response.read(1025) == Path(audio).read_bytes()[:1024]
               print("Audio range returned HTTP 206:", response.headers.get("Content-Range"))
           pages = sum(n.endswith("index.html") for n in files)
-          print(f"Verified {pages} pages and {len(files) - pages} public assets against commit a13ae8c18aaf8ea01201219799b177c73406b3a2.")
+          print(f"Verified {pages} pages and {len(files) - pages} public assets against commit b81b8b1c84a7cb2ec2db4850a042bb9fb32233e6.")
 
   hong-kong:
     runs-on: ubuntu-latest
@@ -107,6 +107,7 @@ jobs:
               ("maiviolin.github.io",prefix+"zh-hant/contact/",['lang="zh-Hant"',"mailto:"],True),
               ("maiviolin.github.io",prefix+"zh-hant/booking/",['lang="zh-Hant"',"#enquiry"],True),
               ("maiviolin.github.io",prefix+"fan-club/",["docs.google.com/forms/"],True),
+              ("docs.google.com","/forms/d/e/1FAIpQLScH0NRzPDddcKD_gqV-JSJi6LE8_LYhScmEkUD2pd9aopVE2g/viewform",["鈴木舞後援会","入会"],False),
               ("maiviolin.com","/zh-hant/contact",['lang="zh-Hant"',"Mai Suzuki"],False),
               ("maiviolin.com","/fan-club",['lang="ja"',"Mai Suzuki"],False)]
           with ThreadPoolExecutor(max_workers=2) as executor:
