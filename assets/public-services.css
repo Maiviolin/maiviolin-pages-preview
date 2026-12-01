@@ -1,0 +1,19 @@
+:root { color-scheme:light; font-family:"Hiragino Kaku Gothic ProN","Yu Gothic","PingFang TC",system-ui,sans-serif; background:#f9f7f2; color:#211f26; }
+* { box-sizing:border-box; }
+body { margin:0 auto; max-width:76rem; }
+header { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:1rem; padding:1.3rem clamp(1.2rem,6vw,5rem); border-bottom:1px solid #d9d2c7; }
+a { color:inherit; text-underline-offset:.23em; }
+a:hover { color:#654837; }
+a:focus-visible { outline:3px solid #8c5d40; outline-offset:4px; }
+.wordmark { font:2rem Georgia,serif; text-decoration:none; }
+nav,.actions { display:flex; flex-wrap:wrap; align-items:center; gap:.75rem 1.25rem; }
+nav a { font-size:.9rem; }
+nav [aria-current] { font-weight:700; }
+main { max-width:52rem; padding:clamp(2rem,7vw,6rem) clamp(1.2rem,6vw,5rem); }
+.back,.email { font-size:.92rem; color:#574d47; }
+h1 { font-family:Georgia,"Yu Mincho","Hiragino Mincho ProN","Noto Serif TC",serif; font-size:clamp(2.1rem,6vw,4rem); font-weight:500; line-height:1.25; margin:2.25rem 0 1rem; }
+p { line-height:1.9; margin:1rem 0; }
+.actions { margin-top:2rem; }
+.primary { display:inline-block; padding:.85rem 1.25rem; background:#362e35; color:#fff; border-radius:.25rem; text-decoration:none; }
+.primary:hover { background:#4e424c; color:#fff; }
+main>a:not(.back) { display:table; margin-top:1.3rem; }
