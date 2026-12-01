@@ -1,0 +1,114 @@
+name: Verify the published v116 preview
+
+on:
+  push:
+    branches: [prepare-v116-media]
+    paths: ['.github/workflows/check-preview.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  public-files:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 518acbc7d548875b7d0254394f2cae8d93a28e8c
+          persist-credentials: false
+      - name: Verify public pages, photos, styles, scripts and audio
+        shell: python
+        run: |
+          from concurrent.futures import ThreadPoolExecutor
+          from pathlib import Path
+          from subprocess import check_output
+          from time import sleep
+          from urllib.request import Request, urlopen
+
+          base = "https://maiviolin.github.io/maiviolin-pages-preview/"
+          files = [n for n in check_output(["git", "ls-files", "-z"]).decode().split("\0")
+                   if n and n not in ("README.md", ".nojekyll")]
+          def check(name):
+              expected = Path(name).read_bytes()
+              route = name.removesuffix("index.html") if name.endswith("index.html") else name
+              url = base + route
+              for attempt in range(3):
+                  try:
+                      request = Request(url, headers={"Accept-Encoding": "identity"})
+                      with urlopen(request, timeout=25) as response:
+                          data = response.read(len(expected) + 1)
+                          mime = response.headers.get_content_type()
+                          if response.status != 200 or response.geturl() != url or data != expected:
+                              raise ValueError(f"Public response differs at {url}")
+                          if name.endswith(".html") and mime != "text/html":
+                              raise ValueError(f"Unexpected page type {mime} at {url}")
+                      return f"HTTP 200 | {mime} | {len(data)} bytes | {route or '/'}"
+                  except (OSError, ValueError):
+                      if attempt == 2:
+                          raise
+                      sleep(5 * (attempt + 1))
+          with ThreadPoolExecutor(max_workers=4) as checks:
+              for result in checks.map(check, files):
+                  print(result)
+
+          audio, = [p for p in files if p.endswith(".m4a")]
+          request = Request(base + audio, headers={"Range": "bytes=0-1023", "Accept-Encoding": "identity"})
+          with urlopen(request, timeout=25) as response:
+              assert response.status == 206
+              assert response.headers.get("Content-Range") == f"bytes 0-1023/{Path(audio).stat().st_size}"
+              assert response.read(1025) == Path(audio).read_bytes()[:1024]
+              print("Audio range returned HTTP 206:", response.headers.get("Content-Range"))
+          pages = sum(n.endswith("index.html") for n in files)
+          print(f"Verified {pages} pages and {len(files) - pages} public assets against commit 518acbc7d548875b7d0254394f2cae8d93a28e8c.")
+
+  hong-kong:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Read the Japanese and Traditional Chinese homepages from Hong Kong
+        shell: python
+        run: |
+          import json
+          from time import monotonic, sleep
+          from urllib.error import HTTPError
+          from urllib.parse import urlsplit
+          from urllib.request import Request, urlopen
+
+          base = urlsplit("https://maiviolin.github.io/maiviolin-pages-preview/")
+          endpoint = "https://api.globalping.io/v1/measurements"
+          headers = {"Accept": "application/json", "Content-Type": "application/json",
+                     "User-Agent": "MaiSuzuki-Pages-Check/1.0"}
+          for suffix, lang in [("", "ja"), ("zh-hant/", "zh-Hant")]:
+              path = base.path + suffix
+              query = {"type": "http", "target": base.hostname, "locations": [{"country": "HK"}],
+                       "limit": 2, "measurementOptions": {"protocol": "HTTPS", "request": {"method": "GET", "path": path}}}
+              submit = Request(endpoint, data=json.dumps(query).encode(), headers=headers)
+              try:
+                  with urlopen(submit, timeout=20) as response:
+                      identifier = json.load(response)["id"]
+              except HTTPError as e:
+                  raise RuntimeError(f"Globalping returned HTTP {e.code}: {e.read(900).decode(errors='replace')}") from e
+              result_url = endpoint + "/" + identifier
+              print("Public measurement:", result_url, "path:", path, flush=True)
+              deadline = monotonic() + 65
+              while monotonic() < deadline:
+                  sleep(2)
+                  with urlopen(Request(result_url, headers=headers), timeout=15) as response:
+                      report = json.load(response)
+                  if report.get("status") == "finished":
+                      break
+              else:
+                  raise TimeoutError("Hong Kong measurement has not finished")
+              valid = 0
+              for entry in report["results"]:
+                  probe, result = entry["probe"], entry["result"]
+                  body = result.get("rawBody", "")
+                  identity = f'lang="{lang}"' in body and "Mai Suzuki" in body
+                  status = result.get("statusCode")
+                  print(json.dumps({"country":probe.get("country"), "city":probe.get("city"), "network":probe.get("network"),
+                                    "tags":probe.get("tags"), "http":status, "correct_page":identity,
+                                    "body_sample_length":len(body)}, ensure_ascii=False), flush=True)
+                  valid += probe.get("country") == "HK" and status == 200 and identity
+              if not valid:
+                  raise RuntimeError("No Hong Kong probe confirmed the expected homepage HTML")
