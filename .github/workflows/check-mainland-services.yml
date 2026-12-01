@@ -1,0 +1,58 @@
+name: Check public contact pages from mainland China
+on:
+  push:
+    branches: [prepare-public-sitemap-v116]
+    paths: ['.github/workflows/check-mainland-services.yml']
+permissions:
+  contents: read
+jobs:
+  mainland:
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    steps:
+      - name: Read the public entry pages from mainland China residential networks
+        shell: python
+        run: |
+          import json
+          from time import monotonic, sleep
+          from urllib.request import Request, urlopen
+          from concurrent.futures import ThreadPoolExecutor
+
+          endpoint = "https://api.globalping.io/v1/measurements"
+          headers = {"Accept":"application/json","Content-Type":"application/json","User-Agent":"MaiSuzuki-Public-Service-Check/1.0"}
+          prefix = "/maiviolin-pages-preview/"
+          def check(item):
+              host, path, markers, expected = item
+              settings = {"type":"http","target":host,"locations":[{"country":"CN","tags":["eyeball-network"]}],
+                          "limit":3,"measurementOptions":{"protocol":"HTTPS","request":{"method":"GET","path":path}}}
+              with urlopen(Request(endpoint,data=json.dumps(settings).encode(),headers=headers),timeout=25) as response:
+                  measurement = json.load(response)["id"]
+              deadline = monotonic()+75
+              while monotonic()<deadline:
+                  sleep(3)
+                  with urlopen(Request(endpoint+"/"+measurement,headers=headers),timeout=20) as response:
+                      report=json.load(response)
+                  if report.get("status")=="finished":
+                      break
+              else:
+                  raise TimeoutError("mainland China check did not finish")
+              good=0
+              for result in report["results"]:
+                  probe = result["probe"]
+                  data = result["result"]
+                  code = data.get("statusCode")
+                  authentic = all(s in data.get("rawBody","") for s in markers)
+                  success = probe.get("country")=="CN" and "eyeball-network" in probe.get("tags",[]) and code==200 and authentic
+                  good+=int(success)
+                  print("CN_GET",host,path,probe.get("network"),code,authentic,flush=True)
+              if expected and not good:
+                  raise RuntimeError("Could not confirm the expected public page from mainland China for "+path)
+          targets=[
+              ("maiviolin.github.io",prefix+"zh-hant/contact/",['lang="zh-Hant"',"mailto:"],False),
+              ("maiviolin.github.io",prefix+"zh-hant/booking/",['lang="zh-Hant"',"#enquiry"],False),
+              ("maiviolin.github.io",prefix+"fan-club/",["docs.google.com/forms/"],False),
+              ("docs.google.com","/forms/d/e/1FAIpQLScH0NRzPDddcKD_gqV-JSJi6LE8_LYhScmEkUD2pd9aopVE2g/viewform",["鈴木舞後援会","入会"],False),
+              ("maiviolin.com","/zh-hant/contact",['lang="zh-Hant"',"Mai Suzuki"],False),
+              ("maiviolin.com","/fan-club",['lang="ja"',"Mai Suzuki"],False)]
+          with ThreadPoolExecutor(max_workers=2) as executor:
+              list(executor.map(check,targets))
