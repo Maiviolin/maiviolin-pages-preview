@@ -81,7 +81,7 @@ jobs:
                      "User-Agent": "MaiSuzuki-Pages-Check/1.0"}
           for suffix, lang in [("", "ja"), ("zh-hant/", "zh-Hant")]:
               path = base.path + suffix
-              query = {"type": "http", "target": base.hostname, "locations": [{"country": "HK"}],
+              query = {"type": "http", "target": base.hostname, "locations": [{"country": "HK", "tags": ["eyeball-network"]}],
                        "limit": 2, "measurementOptions": {"protocol": "HTTPS", "request": {"method": "GET", "path": path}}}
               submit = Request(endpoint, data=json.dumps(query).encode(), headers=headers)
               try:
@@ -109,6 +109,7 @@ jobs:
                   print(json.dumps({"country":probe.get("country"), "city":probe.get("city"), "network":probe.get("network"),
                                     "tags":probe.get("tags"), "http":status, "correct_page":identity,
                                     "body_sample_length":len(body)}, ensure_ascii=False), flush=True)
-                  valid += probe.get("country") == "HK" and status == 200 and identity
+                  valid += (probe.get("country") == "HK" and "eyeball-network" in probe.get("tags", [])
+                            and status == 200 and identity)
               if not valid:
                   raise RuntimeError("No Hong Kong probe confirmed the expected homepage HTML")
