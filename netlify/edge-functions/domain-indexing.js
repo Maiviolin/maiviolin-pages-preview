@@ -3,6 +3,7 @@ import policy from "../policy/public-index-policy.json" with { type: "json" };
 const indexable = new Set(policy.paths);
 
 export default async function domainIndexing(request, context) {
+  if (request.method !== "GET" && request.method !== "HEAD") return;
   const url = new URL(request.url);
   if (url.hostname === "www.maiviolin.com") {
     url.host = "maiviolin.com";
@@ -24,4 +25,4 @@ export default async function domainIndexing(request, context) {
   return new Response(request.method === "HEAD" ? null : result.body, { status: result.status, statusText: result.statusText, headers });
 }
 
-export const config = { path: "/*", method: ["GET", "HEAD"], header: { host: "^(www\\.)?maiviolin\\.com$" } };
+export const config = { path: "/*", header: { host: "^(www\\.)?maiviolin\\.com$" } };
