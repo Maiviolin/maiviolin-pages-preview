@@ -1,6 +1,0 @@
-.form-test { margin: 2rem 0 2.5rem; }
-.form-test h2, .actual-contact-heading { margin: 0 0 1rem; font-size: 1.28rem; }
-.form-test iframe { display: block; width: 100%; height: 48rem; border: 1px solid #d9d2c7; border-radius: .35rem; background: #fff; }
-.form-test .form-direct { display: inline-block; margin-top: .65rem; font-size: .92rem; }
-.actual-contact-heading + .actions { margin-top: .85rem; }
-@media (max-width: 40rem) { .form-test iframe { height: 54rem; } }

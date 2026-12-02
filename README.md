@@ -1,1 +1,5 @@
-# maiviolin-pages-preview
+# 鈴木舞公式サイトのNetlify確認版
+
+現行サイトVersion 119の公開ページと、お問い合わせ・出演依頼フォームを試すためのブランチです。公開先は `maiviolin-regional-form-test` です。原本の編集は公式サイトの非公開リポジトリで行います。
+
+Netlifyは `node release/prepare.mjs` を実行し、`public` を配信します。ビルドは配信用アーカイブのSHA-256を検証し、プロジェクトに登録済みの画像一覧に従って公開写真を取得・照合します。通知先の管理はこのプロジェクトの Forms で行います。
