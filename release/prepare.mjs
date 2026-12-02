@@ -1,3 +1,4 @@
+import { preparePublishedPages } from "../deployment/prepare-published-pages.mjs";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
@@ -48,4 +49,5 @@ const sitemap = await readFile(join(output, "sitemap.xml"), "utf8");
 const pages = [...sitemap.matchAll(/<loc>([^<]+)<\/loc>/g)].map(match => new URL(match[1]).pathname);
 if (pages.length !== 554) throw Error("The public sitemap is incomplete.");
 for (const path of pages) await readFile(join(output, path, "index.html"));
+await preparePublishedPages(output, pages);
 console.log("Prepared %d public pages and verified %d additional media files.", pages.length, media.length);
