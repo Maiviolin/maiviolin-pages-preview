@@ -7,4 +7,4 @@ const records = () => getDeployStore({name:"mai-relay-receipts", consistency:"st
 export const issueReceipt = fingerprint => makeReceipt(records(), fingerprint);
 export default request => new URL(request.url).origin === trialOrigin
   ? consumeReceipt(request, records()) : new Response(null, {status:404});
-export const config = {path:"/.well-known/mai-request-receipt/*"};
+export const config = {path:"/api/regional-receipts/*"};

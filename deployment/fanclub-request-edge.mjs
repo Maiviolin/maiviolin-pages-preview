@@ -1,5 +1,6 @@
 import { backendOrigin, readFanclubBody, requestPath, siteOrigin } from "../lib/fanclub-regional.mjs";
 
+import { participantPrefix, envelope } from "../lib/participant-transport.mjs";
 import { digest, requestDigest } from "../lib/regional-receipts.mjs";
 
 const responseHeaders = { "Cache-Control": "private, no-store", "X-Robots-Tag": "noindex, nofollow", "Referrer-Policy": "no-referrer" };
@@ -23,8 +24,9 @@ export async function forwardFanclubRequest(request, ip, issue, transport = fetc
     const headers = new Headers({"Content-Type":"application/json", Origin:siteOrigin, "X-Mai-Rate":sender});
     const target = new Request(backendOrigin + requestPath, {method:"POST", headers, body:raw});
     receipt = await issue(await requestDigest("fanclub", target, raw, sender));
-    headers.set("X-Mai-Receipt", receipt.id);
-    const result = await transport(target.url, {method:"POST", redirect:"error", signal:request.signal, headers, body:raw});
+    const wrapped = envelope(new TextEncoder().encode(raw), headers, receipt.id, sender);
+    const result = await transport(backendOrigin + participantPrefix + requestPath, {method:"POST", redirect:"error",
+      signal:request.signal, headers:{"Content-Type":"application/json"}, body:wrapped});
     if (!result.headers.get("Content-Type")?.startsWith("application/json")) return error("unavailable", 502);
     return new Response(result.body, { status: result.status, headers: { ...responseHeaders, "Content-Type": "application/json" } });
   } catch {
