@@ -1,3 +1,4 @@
 .wrangler/
 generated/
+generated-pages/
 .regional-build-*/

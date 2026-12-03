@@ -1,10 +1,12 @@
 """Build the regional trial from published visitor pages and their public assets."""
 
+import argparse
 from concurrent.futures import ThreadPoolExecutor
 from hashlib import sha256
 from pathlib import Path
 import re
 from shutil import copyfile
+import subprocess
 from tempfile import TemporaryDirectory
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
@@ -122,10 +124,20 @@ def main():
 
 
 if __name__ == "__main__":
-    destination = OUT
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--pages", action="store_true", help="Prepare a self-contained Cloudflare Pages deployment.")
+    pages = parser.parse_args().pages
+    destination = HERE / "generated-pages" if pages else OUT
     with TemporaryDirectory(prefix=".regional-build-", dir=HERE) as stage:
         OUT = Path(stage) / "new"
         main()
+        if pages:
+            # A top-level 404 prevents Pages from serving the home page for missing assets.
+            (OUT / "404.html").write_text("<!doctype html><title>404</title>", encoding="utf-8")
+            subprocess.run([
+                "npx", "--yes", "esbuild@0.28.2", str(HERE / "pages.mjs"),
+                "--bundle", "--format=esm", "--log-level=warning", "--outfile=" + str(OUT / "_worker.js"),
+            ], check=True)
         previous = Path(stage) / "previous"
         if destination.exists():
             destination.rename(previous)
