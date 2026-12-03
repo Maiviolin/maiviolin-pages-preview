@@ -5,9 +5,43 @@ const publicPage = /^(?:\/(?:en|de|zh-hant))?\/(?:biography|violinist|contact|bo
 const publicImage = /^\/images\/(?:[\w-]+\/)*[\w.-]+\.(?:jpe?g|png|webp|avif)$/i;
 const observedHeaders = ["Content-Type", "Content-Disposition", "Cache-Control", "ETag", "Last-Modified", "Access-Control-Allow-Origin", "Cross-Origin-Resource-Policy", "X-Content-Type-Options", "Content-Language"];
 const previewHeaders = { "X-Mai-Preview": "cloudflare-regional-v1", "X-Robots-Tag": "noindex, nofollow, noarchive", "Cache-Control": "no-store" };
+const trialFormsOrigin = "https://maiviolin-regional-form-test.netlify.app";
+const receiptId = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 function empty(status) {
   return new Response(null, { status, headers: previewHeaders });
+}
+
+function validEnquiry(data) {
+  if (!data || !["contact", "booking"].includes(data.source) || !["ja", "en", "de", "zh-Hant"].includes(data.language)) return false;
+  if (!["id", "name", "email", "subject", "message"].every(key => typeof data[key] === "string" && data[key].trim())) return false;
+  return receiptId.test(data.id) && data.website === "" && data.name.length <= (data.source === "contact" ? 120 : 300)
+    && data.email.length <= 254 && /^[^\s@]+@[^\s@]+$/.test(data.email) && data.subject.length <= 300
+    && (data.source === "booking" || data.message.length <= 5000);
+}
+
+async function deliverTrialEnquiry(data, upstream) {
+  const form = new URLSearchParams({
+    "form-name": "maiviolin-enquiries", receipt: data.id, source: data.source, language: data.language,
+    name: data.name, email: data.email, enquiry_type: data.subject, message: data.message, website: "",
+  });
+  const signal = AbortSignal.timeout(20000);
+  let reply = await upstream(trialFormsOrigin + "/contact-form.html", {
+    method: "POST", redirect: "manual", signal,
+    headers: { "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8", "Accept": "text/html" },
+    body: form.toString(),
+  });
+  if ([301, 302, 303].includes(reply.status)) {
+    const location = reply.headers.get("Location");
+    if (!location) return false;
+    const receipt = new URL(location, trialFormsOrigin);
+    if (receipt.origin !== trialFormsOrigin || !/^\/contact-received(?:\.html|\/)?$/.test(receipt.pathname) || receipt.search || receipt.hash) return false;
+    reply = await upstream(receipt.href, { method: "GET", redirect: "error", signal });
+  }
+  if (!reply.ok || !reply.headers.get("Content-Type")?.includes("text/html")) return false;
+  const html = await reply.text();
+  return /<meta\s+name=["']maiviolin-form-received["']\s+content=["']1["']/i.test(html)
+    || />\s*Your form submission has been received\b[^<]*</i.test(html);
 }
 
 async function contact(request, upstream) {
@@ -34,15 +68,15 @@ async function contact(request, upstream) {
     reader.releaseLock();
   }
   if (!size) return empty(400);
-  // Preserve the caller's origin. The official handler owns field validation,
-  // delivery and the success receipt. No account cookies or credentials are forwarded.
-  const response = await upstream(fixedOrigin + "/api/contact", {
-    method: "POST", redirect: "error", signal: AbortSignal.timeout(25000),
-    headers: { "Origin": url.origin, "Content-Type": "application/json", "Accept": "application/json" },
-    body: new Blob(parts),
-  });
-  if (!response.headers.get("Content-Type")?.includes("application/json")) return empty(502);
-  return new Response(response.body, { status: response.status, headers: { ...previewHeaders, "Content-Type": "application/json" } });
+  let data;
+  try { data = await new Response(new Blob(parts)).json(); } catch { return empty(400); }
+  if (!validEnquiry(data)) return empty(400);
+  try {
+    if (await deliverTrialEnquiry(data, upstream)) {
+      return Response.json({ ok: true, status: "accepted", receiptId: data.id }, { headers: previewHeaders });
+    }
+  } catch { /* An unconfirmed delivery must leave the form available to the visitor. */ }
+  return empty(502);
 }
 
 function publicResponse(source, method) {

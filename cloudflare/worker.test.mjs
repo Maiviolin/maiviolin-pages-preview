@@ -32,7 +32,7 @@ test("an archived newsletter image is served directly at its existing path", asy
   assert.equal(response.headers.get("Access-Control-Allow-Origin"), "*");
 });
 
-test("contact and booking use the official forms and preserve their rejection and receipt", async () => {
+test("the original contact and booking pages render in each language", async () => {
   for (const path of ["/contact", "/zh-hant/booking/", "/de/contact.rsc"]) {
     const response = await handle(new Request(trial + path), missing, (url) => {
       assert.match(url, /^https:\/\/mai-suzuki-violinist\.[^/]+\/(contact|zh-hant\/booking|de\/contact\.rsc)$/);
@@ -40,18 +40,61 @@ test("contact and booking use the official forms and preserve their rejection an
     });
     assert.equal(await response.text(), "form");
   }
-  for (const status of [200, 400, 503]) {
-    const body = JSON.stringify({ ok: status === 200 });
-    const reply = await handle(new Request(trial + "/api/contact", {
-      method: "POST", headers: { Origin: trial, "Content-Type": "application/json" }, body: "{}",
-    }), {}, async (url, init) => {
-      assert.equal(url, fixedOrigin + "/api/contact");
-      assert.equal(init.headers.Origin, trial);
-      assert.equal(await init.body.text(), "{}");
-      return new Response(body, { status, headers: { "Content-Type": "application/json" } });
+});
+
+const enquiry = {
+  id: "9969a174-8b72-42f0-ac47-713a46da183c", name: "測試", email: "test@example.org",
+  subject: "其他", message: "A & B = 2", source: "contact", language: "zh-Hant", website: "",
+};
+const formsOrigin = "https://maiviolin-regional-form-test.netlify.app";
+const ack = '<meta name="maiviolin-form-received" content="1">';
+const html = (body, status = 200) => new Response(body, { status, headers: { "Content-Type": "text/html" } });
+const post = (data, upstream) => handle(new Request(trial + "/api/contact", {
+  method: "POST", headers: { Origin: trial, "Content-Type": "application/json", Cookie: "private=1" }, body: JSON.stringify(data),
+}), {}, upstream);
+
+test("contact and booking post only to the test receiver and acknowledge a verified receipt", async () => {
+  for (const source of ["contact", "booking"]) {
+    const data = { ...enquiry, source };
+    const reply = await post(data, (url, init) => {
+      assert.equal(url, formsOrigin + "/contact-form.html");
+      assert.equal(init.method, "POST");
+      assert.equal(init.redirect, "manual");
+      assert.equal(new Headers(init.headers).get("Cookie"), null);
+      assert.deepEqual(Object.fromEntries(new URLSearchParams(init.body)), {
+        "form-name": "maiviolin-enquiries", receipt: data.id, source, language: data.language,
+        name: data.name, email: data.email, enquiry_type: data.subject, message: data.message, website: "",
+      });
+      return html(ack);
     });
-    assert.equal(reply.status, status);
-    assert.equal(await reply.text(), body);
+    assert.equal(reply.status, 200);
+    assert.deepEqual(await reply.json(), { ok: true, status: "accepted", receiptId: data.id });
+  }
+});
+
+test("the receiver can redirect to its own receipt as GET, without forwarding visitor details", async () => {
+  let calls = 0;
+  const reply = await post(enquiry, (url, init) => {
+    calls++;
+    if (calls === 1) return Response.redirect(formsOrigin + "/contact-received", 303);
+    assert.equal(url, formsOrigin + "/contact-received");
+    assert.equal(init.method, "GET");
+    assert.equal(init.body, undefined);
+    return html("<p>Your form submission has been received.</p>");
+  });
+  assert.equal(calls, 2);
+  assert.equal(reply.status, 200);
+});
+
+test("invalid enquiries stay local and an unacknowledged or redirected POST never reports success", async () => {
+  for (const fields of [{ website: "honeypot" }, { email: "invalid" }, { id: "invalid" }, { source: "private" }, { message: "" }]) {
+    assert.equal((await post({ ...enquiry, ...fields }, unused)).status, 400);
+  }
+  for (const result of [html("form"), html(ack, 503), Response.redirect("https://example.org/contact-received", 303),
+    Response.redirect(formsOrigin + "/contact-form", 301), Response.redirect(formsOrigin + "/contact-received", 307)]) {
+    let calls = 0;
+    assert.equal((await post(enquiry, () => { calls++; return result; })).status, 502);
+    assert.equal(calls, 1);
   }
 });
 
