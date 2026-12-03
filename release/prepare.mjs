@@ -1,3 +1,4 @@
+import { installRegionalNavigation } from "../deployment/install-regional-navigation.mjs";
 import { preparePublishedPages } from "../deployment/prepare-published-pages.mjs";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -50,4 +51,5 @@ const pages = [...sitemap.matchAll(/<loc>([^<]+)<\/loc>/g)].map(match => new URL
 if (pages.length !== 554) throw Error("The public sitemap is incomplete.");
 for (const path of pages) await readFile(join(output, path, "index.html"));
 await preparePublishedPages(output, pages);
+await installRegionalNavigation(output);
 console.log("Prepared %d public pages and verified %d additional media files.", pages.length, media.length);
