@@ -95,7 +95,7 @@ function birthdayText(p) {
 }
 function membershipData(p,language) {
   requireValue(["card","bank"].includes(p.payment) && p.consent==="yes");
-  return {name:field(p.name,120), phonetic:field(p.phonetic,120), email:emailField(p.email),
+  return {name:field(p.name,120), phonetic:field(p.phonetic,120,{optional:language!=="ja"}), email:emailField(p.email),
     postal:field(p.postal,24,{optional:true}), address:field(p.address,300,{optional:true}),
     notes:field(p.notes,1500,{optional:true,multiline:true}), birthday:birthdayText(p),
     payment:p.payment==="card"?"クレジットカード":"銀行振込", consent:"同意する", language:languages[language]};
@@ -127,7 +127,7 @@ export async function handleForm(request,env) {
   if (!api && ["GET","HEAD"].includes(request.method)) return null;
   let language=path.endsWith("/china")?"zh-Hans":"ja";
   const queryLanguage=url.searchParams.get("lang");
-  if (form===memberships && ["ja","zh-Hans","zh-Hant"].includes(queryLanguage)) language=queryLanguage;
+  if (form===memberships && Object.hasOwn(languages,queryLanguage)) language=queryLanguage;
   function reply(status,body,extra={}) {
     return api?Response.json(body,{status,headers:{...headers,...extra}}):receiptHtml(language,form,status,extra);
   }

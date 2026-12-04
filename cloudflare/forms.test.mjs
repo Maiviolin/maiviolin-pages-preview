@@ -90,16 +90,18 @@ test("invalid dates, incomplete inputs, oversized/foreign requests and read-only
   assert.equal(calls.length,0);
 });
 
-test("trial applications can omit the optional birthday in all three languages", async t => {
+test("all five languages accept an optional birthday and non-Japanese forms accept an omitted pronunciation", async t => {
   const { membershipPage } = await import("./membership-page.mjs");
   const {env,calls}=setup(t);
-  for (const lang of ["ja","zh-Hant","zh-Hans"]) {
+  for (const lang of ["ja","en","de","zh-Hant","zh-Hans"]) {
     const path="/fan-club/join?lang="+lang;
     const html=await membershipPage(new Request(origin+path),env).text();
     for (const field of ["month","day"]) {
       assert.match(html, new RegExp('<select [^>]*name="'+field+'">'));
     }
-    const response=await post(path,{...membership,receipt:randomUUID(),month:"",day:""},env);
+    assert.match(html, new RegExp('<html lang="'+lang+'">'));
+    assert.equal(/name="phonetic"[^>]*required/.test(html),lang==="ja");
+    const response=await post(path,{...membership,phonetic:lang==="ja"?membership.phonetic:"",receipt:randomUUID(),month:"",day:""},env);
     assert.equal(response.status,200);
     assert.equal(calls.at(-1).data.birthday,"");
   }
