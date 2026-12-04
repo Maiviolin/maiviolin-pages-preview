@@ -3,25 +3,24 @@ import test from "node:test";
 import pages from "./pages.mjs";
 
 const preview = "https://maiviolin-region-test.pages.dev";
-const saved = "https://002374cb.maiviolin-region-test.pages.dev";
+const publication = "https://mai-suzuki-violinist.clair-de-lune-mai-s.chatgpt.site/_regional/published";
 
-test("public reads keep their query and cache headers without forwarding account credentials", async t => {
+test("public concert listings use the current publication without forwarding credentials or tracking queries", async t => {
   t.mock.method(globalThis, "fetch", async (url, options) => {
-    assert.equal(url, saved + "/concerts?lang=ja");
+    assert.equal(url, publication + "/concerts");
     assert.equal(options.method, "HEAD");
     assert.equal(options.redirect, "manual");
-    assert.equal(options.headers.get("If-None-Match"), '"cached"');
     assert.equal(options.headers.get("Authorization"), null);
     assert.equal(options.headers.get("Cookie"), null);
-    return new Response(null, { status: 302, headers: { Location: "/concerts/?lang=ja", "Set-Cookie": "unused=1" } });
+    return new Response(null, { headers: { "Content-Type":"text/html", "X-Mai-Publication":"live-v1", "Set-Cookie":"unused=1" } });
   });
   const response = await pages.fetch(new Request(preview + "/concerts?lang=ja", {
-    method: "HEAD", headers: { "If-None-Match": '"cached"', Authorization: "test", Cookie: "unused=1" },
+    method:"HEAD", headers:{ Authorization:"test", Cookie:"unused=1" },
   }), {});
-  assert.equal(response.status, 302);
-  assert.equal(response.headers.get("Location"), preview + "/concerts/?lang=ja");
-  assert.equal(response.headers.get("Set-Cookie"), null);
-  assert.equal(response.headers.get("X-Mai-Form-Relay"), "gmail-v1");
+  assert.equal(response.status,200);
+  assert.equal(response.headers.get("X-Mai-Content"),"published-live");
+  assert.equal(response.headers.get("Set-Cookie"),null);
+  assert.equal(response.headers.get("X-Mai-Form-Relay"),"gmail-v1");
 });
 
 test("membership pages render locally, keep all languages and issue unique receipts", async t => {
@@ -54,18 +53,24 @@ test("unrecognised writes and unsupported methods cannot reach the read-only dep
   }
 });
 
-test("office routing requires both the canonical domain and the open setting", async () => {
-  const canonical = "https://maiviolin.com/fan-club/join?lang=en";
-  const open = {MAI_MEMBERSHIP_MODE:"open"};
-  const live = await pages.fetch(new Request(canonical),open);
-  assert.equal(live.status,200);
-  assert.doesNotMatch(await live.text(),/This is a test form|test submission/i);
-  const disabled = await pages.fetch(new Request(canonical),{});
-  assert.equal(disabled.status,302);
-  const trial = await pages.fetch(new Request(preview+"/fan-club/join?lang=ja"),open);
-  assert.match(await trial.text(),/テスト用/);
-  const crossOrigin = await pages.fetch(new Request(canonical,{method:"POST",headers:{Origin:"https://example.org"}}),open);
-  assert.equal(crossOrigin.status,403);
+test("the custom domain serves official enrolment by default, with a separate preview and an explicit rollback", async t => {
+  t.mock.method(globalThis, "fetch", () => assert.fail("unexpected network call"));
+  const canonical = "https://maiviolin.com/fan-club/join";
+  for (const lang of ["ja", "en", "de", "zh-Hant", "zh-Hans"]) {
+    const live = await pages.fetch(new Request(canonical + "?lang=" + lang), {});
+    assert.equal(live.status, 200);
+    assert.equal(live.headers.get("Content-Language"), lang);
+    assert.ok((await live.text()).includes('method="post" action="/fan-club/join?lang=' + lang + '"'));
+  }
+  const live = await pages.fetch(new Request(canonical), {MAI_MEMBERSHIP_MODE: "open"});
+  assert.match(await live.text(), /入会を申し込む/);
+  const old = await pages.fetch(new Request(canonical), {MAI_MEMBERSHIP_MODE: "legacy"});
+  assert.equal(old.status, 302);
+  assert.match(old.headers.get("Location"), /^https:\/\/docs\.google\.com\/forms\//);
+  const trial = await pages.fetch(new Request(preview + "/fan-club/join"), {});
+  assert.match(await trial.text(), /テスト用/);
+  const crossOrigin = await pages.fetch(new Request(canonical, {method: "POST", headers: {Origin: "https://example.org"}}), {});
+  assert.equal(crossOrigin.status, 403);
 });
 
 test("Sites relay is separate from preview applications and checks the origin",async () => {

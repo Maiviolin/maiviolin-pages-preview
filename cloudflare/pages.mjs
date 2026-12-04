@@ -1,4 +1,5 @@
 import { handleIndexing } from './indexing.mjs';
+import { livePublic } from './live-public.mjs';
 import { officialMembership } from './official-membership.mjs';
 import { handleNewsletter } from './newsletter.mjs';
 import { handleOfficialContact } from './official-contact.mjs';
@@ -74,7 +75,10 @@ async function dispatch(request, env) {
   if (newsletter) return newsletter;
   const signup = path === '/fan-club/join' || path === '/fan-club/join/china';
   const official = url.origin === 'https://maiviolin.com' || url.origin === 'https://www.maiviolin.com';
-  if (signup && official && env.MAI_MEMBERSHIP_MODE === 'open') {
+  // The custom domain inherits the office workflow already in use on Sites.
+  // Set MAI_MEMBERSHIP_MODE=legacy to restore the former entry points.
+  const membershipMode = env.MAI_MEMBERSHIP_MODE ?? 'open';
+  if (signup && official && membershipMode === 'open') {
     return read ? membershipPage(request, env, {official:true}) : handleForm(request, env, {official:true});
   }
   // Sites continues serving the custom domain until DNS cutover. It validates the
@@ -106,6 +110,8 @@ async function dispatch(request, env) {
   if (path === '/fan-club/join' || path === '/fan-club/join/china') return mark(await membershipPage(request, env));
   if (path === '/api/contact' || path === '/api/fanclub-requests') return mark(new Response(null, {status:405, headers:{Allow:'POST'}}));
   if (publishedKind(url.pathname) === 'flyer') return mark(await serveFlyer(request, url.pathname));
+  const live = await livePublic(request);
+  if (live) return mark(live);
   const upstream = new URL(priorDeployment);
   upstream.pathname = url.pathname;
   upstream.search = url.search;
