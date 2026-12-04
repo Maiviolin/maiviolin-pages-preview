@@ -1,8 +1,32 @@
 # Cloudflare regional preview
 
-This preview tests the public home, biography, concert list, contact and booking pages in Japanese, English, Traditional Chinese and German. It also serves an existing newsletter image at its original path. Search engines are asked to leave the preview out of their results.
+## Pages preview used by the four forms
 
-Run these commands from the repository root to prepare and check the preview.
+The Pages project `maiviolin-region-test` serves the regional preview. Its Worker receives contact enquiries, booking enquiries, fan-club feedback, and trial membership applications. Each submission uses a signed Google Apps Script request and a D1 receipt to track delivery. Membership submissions on the preview are test records and do not initiate billing.
+
+Public pages, concert updates, photos, and other read-only responses are served through the earlier published deployment at `https://002374cb.maiviolin-region-test.pages.dev`. **Retain that deployment while this routing is in use.** The Worker generates the Japanese, Traditional Chinese, and Simplified Chinese membership form locally with a fresh receipt for every page load.
+
+Prepare the Pages Worker and run its offline tests from the repository root with Node.js 24 and Python 3.
+
+```sh
+node --test cloudflare/*.test.mjs
+python3 cloudflare/prepare.py --pages
+```
+
+Upload the contents of `cloudflare/generated-pages` to the Pages project. The directory contains the bundled `_worker.js`, the route manifest, and a 404 page. Set the following bindings in the target deployment environment.
+
+| Binding | Configuration |
+| --- | --- |
+| `MAI_PREVIEW_FORMS` | D1 database for preview receipts and notification state |
+| `MAI_PREVIEW_GMAIL_URL` | Deployed Apps Script web app URL |
+| `MAI_PREVIEW_GMAIL_RECIPIENT` | Mailbox configured as the fixed notification recipient in that script |
+| `MAI_PREVIEW_GMAIL_SECRET` | Encrypted secret matching the signing key in the dedicated Apps Script project |
+
+The preview uses its own Pages hostname. The custom domain and DNS are managed separately.
+
+## Original standalone Workers connectivity trial
+
+The standalone Wrangler configuration tests the public home, biography, concert list, contact and booking pages in four languages, together with a saved newsletter image. The contact and booking forms in this older trial forward to the Netlify test project. The Pages Worker above handles the four migrated forms separately.
 
 ```sh
 python3 cloudflare/prepare.py
@@ -10,8 +34,4 @@ node --test cloudflare/worker.test.mjs
 npx wrangler deploy --config cloudflare/wrangler.jsonc --dry-run
 ```
 
-The configuration publishes to a Workers subdomain. It includes no custom domain or DNS routes. A logged-in owner can use the same deploy command without `--dry-run` to publish the preview to their account. For a temporary preview, Cloudflare requires acceptance of its temporary account terms.
-
-Responses carry `X-Mai-Preview: cloudflare-regional-v1`. The `X-Mai-Content` header identifies the current published version or the saved preview copy. The original contact and booking screens submit through the Worker to the `maiviolin-enquiries` form on the regional Netlify test project. The Worker checks its acknowledgement before returning a receipt. Only a test message received in the designated inbox confirms end-to-end notification delivery. Membership and payment workflows are outside this connectivity trial.
-
-For a separate review hostname on Cloudflare Pages, run `python3 cloudflare/prepare.py --pages`. The output in `cloudflare/generated-pages` includes the same visitor pages, newsletter assets and form receiver in a bundled Pages Worker. Preview it locally with `npx wrangler pages dev cloudflare/generated-pages --compatibility-date 2026-12-01`. To use a custom subdomain, first associate it with the Pages project, then add the CNAME for that subdomain at its DNS provider.
+The standalone trial uses a Workers subdomain and declares no custom domain or DNS routes. Responses carry `X-Mai-Preview: cloudflare-regional-v1`. The `X-Mai-Content` header distinguishes current published content from the saved preview.

@@ -125,19 +125,23 @@ def main():
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--pages", action="store_true", help="Prepare a self-contained Cloudflare Pages deployment.")
+    parser.add_argument("--pages", action="store_true", help="Bundle the regional Pages receiver and public read routing.")
     pages = parser.parse_args().pages
     destination = HERE / "generated-pages" if pages else OUT
     with TemporaryDirectory(prefix=".regional-build-", dir=HERE) as stage:
         OUT = Path(stage) / "new"
-        main()
         if pages:
+            OUT.mkdir()
+            # Route every request through the receiver, including read-only pages and media.
+            (OUT / "_routes.json").write_text('{"version":1,"include":["/*"],"exclude":[]}\n', encoding="utf-8")
             # A top-level 404 prevents Pages from serving the home page for missing assets.
             (OUT / "404.html").write_text("<!doctype html><title>404</title>", encoding="utf-8")
             subprocess.run([
                 "npx", "--yes", "esbuild@0.28.2", str(HERE / "pages.mjs"),
                 "--bundle", "--format=esm", "--log-level=warning", "--outfile=" + str(OUT / "_worker.js"),
             ], check=True)
+        else:
+            main()
         previous = Path(stage) / "previous"
         if destination.exists():
             destination.rename(previous)

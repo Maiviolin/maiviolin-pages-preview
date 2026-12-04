@@ -1,0 +1,55 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import pages from "./pages.mjs";
+
+const preview = "https://maiviolin-region-test.pages.dev";
+const saved = "https://002374cb.maiviolin-region-test.pages.dev";
+
+test("public reads keep their query and cache headers without forwarding account credentials", async t => {
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    assert.equal(url, saved + "/concerts?lang=ja");
+    assert.equal(options.method, "HEAD");
+    assert.equal(options.redirect, "manual");
+    assert.equal(options.headers.get("If-None-Match"), '"cached"');
+    assert.equal(options.headers.get("Authorization"), null);
+    assert.equal(options.headers.get("Cookie"), null);
+    return new Response(null, { status: 302, headers: { Location: "/concerts/?lang=ja", "Set-Cookie": "unused=1" } });
+  });
+  const response = await pages.fetch(new Request(preview + "/concerts?lang=ja", {
+    method: "HEAD", headers: { "If-None-Match": '"cached"', Authorization: "test", Cookie: "unused=1" },
+  }), {});
+  assert.equal(response.status, 302);
+  assert.equal(response.headers.get("Location"), preview + "/concerts/?lang=ja");
+  assert.equal(response.headers.get("Set-Cookie"), null);
+  assert.equal(response.headers.get("X-Mai-Form-Relay"), "gmail-v1");
+});
+
+test("membership pages render locally, keep all languages and issue unique receipts", async t => {
+  t.mock.method(globalThis, "fetch", () => assert.fail("membership pages must be local"));
+  for (const [path, language] of [
+    ["/fan-club/join", "ja"],
+    ["/fan-club/join?lang=zh-Hant", "zh-Hant"],
+    ["/fan-club/join/china", "zh-Hans"],
+    ["/fan-club/join?lang=unknown", "ja"],
+  ]) {
+    const request = new Request(preview + path);
+    const response = await pages.fetch(request, {});
+    const html = await response.text();
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get("Content-Language"), language);
+    assert.equal(response.headers.get("Referrer-Policy"), "same-origin");
+    assert.match(response.headers.get("Cache-Control"), /no-store/);
+    assert.ok(html.includes('method="post" action="/fan-club/join?lang=' + language + '"'));
+    const receipt = html.match(/name="receipt" value="([a-f\d-]{36})"/)?.[1];
+    assert.ok(receipt);
+    assert.ok(!(await (await pages.fetch(request, {})).text()).includes(receipt));
+  }
+});
+
+test("unrecognised writes and unsupported methods cannot reach the read-only deployment", async t => {
+  t.mock.method(globalThis, "fetch", () => assert.fail("unexpected network call"));
+  for (const [path, method] of [["/concerts", "POST"], ["/api/contact", "GET"], ["/api/fanclub-requests", "HEAD"]]) {
+    const response = await pages.fetch(new Request(preview + path, { method }), {});
+    assert.equal(response.status, 405);
+  }
+});
