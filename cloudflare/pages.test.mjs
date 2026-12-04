@@ -67,3 +67,16 @@ test("office routing requires both the canonical domain and the open setting", a
   const crossOrigin = await pages.fetch(new Request(canonical,{method:"POST",headers:{Origin:"https://example.org"}}),open);
   assert.equal(crossOrigin.status,403);
 });
+
+test("Sites relay is separate from preview applications and checks the origin",async () => {
+  const url = preview + "/fan-club/application?lang=zh-Hant";
+  assert.equal((await pages.fetch(new Request(url),{})).status,404);
+  const headers = {"X-Mai-Membership-Relay":"site-v1"};
+  const page = await pages.fetch(new Request(url,{headers}),{});
+  assert.equal(page.headers.get("X-Mai-Membership-Relay"),"office-v1");
+  assert.equal(page.headers.get("Content-Language"),"zh-Hant");
+  assert.doesNotMatch(await page.text(),/這是測試表格/);
+  const post = await pages.fetch(new Request(url,{method:"POST",headers:{...headers,Origin:"https://example.org"},body:"name=bad"}),{});
+  assert.equal(post.status,403);
+  assert.equal(post.headers.get("X-Mai-Membership-Relay"),"office-v1");
+});

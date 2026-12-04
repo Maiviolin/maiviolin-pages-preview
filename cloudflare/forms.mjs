@@ -2,7 +2,6 @@ import { notify } from "./notify.mjs";
 
 import { submitOfficeMembership } from "./membership-office.mjs";
 import { membershipResult } from "./membership-page.mjs";
-import { digest } from "../lib/regional-receipts.mjs";
 
 const enquiries = "maiviolin-enquiries";
 const memberships = "maiviolin-membership-preview";
@@ -151,14 +150,8 @@ export async function handleForm(request,env,{official=false}={}) {
       data=enquiryData(input,api); language=input.language;
     } else if (form===memberships) {
       data=membershipData(input,language);
-      // A single preselected synthetic record can verify the office workflow before cutover.
-      // All other preview applications continue to use the isolated test receiver.
-      const verify = url.origin === "https://maiviolin-region-test.pages.dev"
-        && env.MAI_MEMBERSHIP_CHECK_SHA256
-        && await digest(JSON.stringify(data)) === env.MAI_MEMBERSHIP_CHECK_SHA256;
-      if (official || verify) {
-        const officeId = verify ? "59d104ce-578e-4314-aa1b-52859a322c77" : id;
-        const sent = await submitOfficeMembership(env,officeId,data);
+      if (official) {
+        const sent = await submitOfficeMembership(env,id,data);
         const state = sent.ok ? "accepted" : sent.state==="unknown" || sent.state==="conflict"
           ? "uncertain" : sent.state==="invalid" ? "invalid" : "unavailable";
         return membershipResult(language,state,input.payment);

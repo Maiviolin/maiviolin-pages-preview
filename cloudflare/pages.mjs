@@ -77,6 +77,19 @@ async function dispatch(request, env) {
   if (signup && official && env.MAI_MEMBERSHIP_MODE === 'open') {
     return read ? membershipPage(request, env, {official:true}) : handleForm(request, env, {official:true});
   }
+  // Sites continues serving the custom domain until DNS cutover. It validates the
+  // visitor Origin before relaying the native form to this separate endpoint.
+  if (path === '/fan-club/application') {
+    if (url.origin !== 'https://maiviolin-region-test.pages.dev'
+        || request.headers.get('X-Mai-Membership-Relay') !== 'site-v1') {
+      return new Response(null, {status:404, headers:{'Cache-Control':'no-store'}});
+    }
+    url.pathname = '/fan-club/join';
+    const mapped = new Request(url, request);
+    const reply = read ? await membershipPage(mapped,env,{official:true}) : await handleForm(mapped,env,{official:true});
+    reply.headers.set('X-Mai-Membership-Relay','office-v1');
+    return reply;
+  }
   const membership = await officialMembership(request);
   if (membership) return membership;
   const contact = await handleOfficialContact(request, env);
