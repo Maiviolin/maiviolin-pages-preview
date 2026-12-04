@@ -4,7 +4,7 @@
 
 The Pages project `maiviolin-region-test` serves the regional preview. Its Worker receives contact enquiries, booking enquiries, fan-club feedback, and trial membership applications. Each submission uses a signed Google Apps Script request and a D1 receipt to track delivery. Membership submissions on the preview are test records and do not initiate billing.
 
-Public pages, concert updates, photos, and other read-only responses are served through the earlier published deployment at `https://002374cb.maiviolin-region-test.pages.dev`. **Retain that deployment while this routing is in use.** The Worker generates the Japanese, Traditional Chinese, and Simplified Chinese membership form locally with a fresh receipt for every page load.
+Concert flyers in `/concerts/` are read from the official site's published endpoint on each request so replacements keep their original URL. A temporary source failure can fall back to the earlier Pages deployment. Published deletions are respected. Public pages, concert updates, photos, and other read-only responses are served through that earlier deployment at `https://002374cb.maiviolin-region-test.pages.dev`. **Retain that deployment while this routing is in use.** The Worker generates the Japanese, Traditional Chinese, and Simplified Chinese membership form locally with a fresh receipt for every page load.
 
 Prepare the Pages Worker and run its offline tests from the repository root with Node.js 24 and Python 3.
 
