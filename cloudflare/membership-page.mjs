@@ -116,10 +116,101 @@ const copies = {
   }
 };
 const languageNames = {ja:"日本語", en:"English", de:"Deutsch", "zh-Hant":"繁體中文", "zh-Hans":"简体中文"};
-const navigation = Object.entries(languageNames).map(([lang,name]) => `<a href="/fan-club/join?lang=${lang}" lang="${lang}">${name}</a>`).join(" ");
+// Keep the payment destinations in sync with the official fan-club page.
+const paymentUrls = {
+  card: "https://buy.stripe.com/3cI5kDbIp25u7dI6uLg3600",
+  bank: "/fan-club#bank-transfer",
+};
+const officialCopy = {
+  ja: {
+    intro: "年会費は10,000円です。送信後にお支払い方法をご案内します。",
+    submit: "入会を申し込む",
+    accepted: "入会のお申込みを受け付けました",
+    confirmation: "お申込みとご入金を事務局で確認後、入会完了メールをお送りします。会員期間はお支払い日から1年間です。",
+    card: "カードで年会費を支払う",
+    cardHelp: "決済画面では、入会フォームと同じメールアドレスをご入力ください。年額10,000円で、解約まで毎年自動更新されます。すでに自動更新をご利用の方は、お手続き済みです。",
+    bank: "銀行振込先を確認する",
+    bankHelp: "年会費10,000円を、後援会指定の口座へお振り込みください。",
+    uncertain: "受付状況を確認できませんでした",
+    contact: "二重申込みを避けるため、再送信の前に、お名前を添えて事務局へお問い合わせください。",
+    invalid: "入力内容をご確認ください",
+    back: "ブラウザの戻るボタンでフォームに戻り、入力内容をお確かめください。",
+    unavailable: "ただいま受付を利用できません",
+    limited: "しばらく時間をおいてください",
+    later: "時間をおいてもう一度お試しください。",
+  },
+  en: {
+    intro: "The annual membership fee is ¥10,000. Payment instructions appear after you submit this form.",
+    submit: "Submit membership application",
+    accepted: "We’ve received your application",
+    confirmation: "The fan club office will email you once it has confirmed your application and payment. Your one-year membership begins on the payment date.",
+    card: "Pay the annual fee by card",
+    cardHelp: "At checkout, use the same email address you entered on this form. Your card will be charged ¥10,000 each year until you cancel. If you already have an active subscription, no further payment is needed.",
+    bank: "View bank transfer details",
+    bankHelp: "Please transfer the annual fee of ¥10,000 to the fan club’s bank account.",
+    uncertain: "We couldn’t confirm whether we received your application",
+    contact: "Please email the fan club office with your name before submitting again, so we can check for your application.",
+    invalid: "Please check your application",
+    back: "Use your browser’s Back button to review your entries.",
+    unavailable: "Applications are temporarily unavailable",
+    limited: "Please wait before trying again",
+    later: "Please try again later.",
+  },
+  de: {
+    intro: "Der Jahresbeitrag beträgt 10.000 Yen. Nach dem Absenden erhalten Sie Hinweise zur Zahlung.",
+    submit: "Mitgliedschaft beantragen",
+    accepted: "Ihr Aufnahmeantrag ist eingegangen",
+    confirmation: "Sobald das Fanclubbüro Ihren Antrag und den Zahlungseingang geprüft hat, erhalten Sie die Aufnahmebestätigung per E-Mail. Ihre Mitgliedschaft gilt ab dem Zahlungstag für ein Jahr.",
+    card: "Jahresbeitrag per Kreditkarte zahlen",
+    cardHelp: "Geben Sie bei der Zahlung dieselbe E-Mail-Adresse wie im Antrag an. Bis zur Kündigung werden jährlich 10.000 Yen abgebucht. Wenn Sie bereits ein laufendes Abonnement haben, ist keine weitere Zahlung nötig.",
+    bank: "Bankverbindung anzeigen",
+    bankHelp: "Bitte überweisen Sie den Jahresbeitrag von 10.000 Yen auf das Konto des Fanclubs.",
+    uncertain: "Der Eingang Ihres Antrags konnte nicht bestätigt werden",
+    contact: "Bitte wenden Sie sich unter Angabe Ihres Namens per E-Mail an das Fanclubbüro, bevor Sie den Antrag erneut absenden.",
+    invalid: "Bitte prüfen Sie Ihre Angaben",
+    back: "Kehren Sie über die Zurück-Funktion Ihres Browsers zum Formular zurück, um Ihre Angaben zu prüfen.",
+    unavailable: "Die Anmeldung ist vorübergehend nicht verfügbar",
+    limited: "Bitte warten Sie einen Moment",
+    later: "Bitte versuchen Sie es später erneut.",
+  },
+  "zh-Hant": {
+    intro: "年費為10,000日圓。提交申請後，您將看到付款說明。",
+    submit: "提交入會申請",
+    accepted: "已收到您的入會申請",
+    confirmation: "事務局核實申請及款項後，會以電郵通知您入會手續已完成。會籍自付款日起計，有效期為一年。",
+    card: "以信用卡繳付年費",
+    cardHelp: "付款時請使用申請表上的電郵地址。信用卡每年會自動扣款10,000日圓，直至取消。如您已啟用自動續費，便無須再次付款。",
+    bank: "查看銀行轉帳資料",
+    bankHelp: "請將年費10,000日圓轉帳至後援會指定的銀行賬戶。",
+    uncertain: "暫時無法確認是否已收到您的申請",
+    contact: "為免重複申請，請先以電郵聯絡事務局，並提供您的姓名以便查核。",
+    invalid: "請檢查申請資料",
+    back: "請使用瀏覽器的返回按鈕，返回表格檢查所填資料。",
+    unavailable: "暫時無法受理申請",
+    limited: "請稍候再試",
+    later: "請稍後再提交申請。",
+  },
+  "zh-Hans": {
+    intro: "年费为10,000日元。提交申请后，您将看到付款说明。",
+    submit: "提交入会申请",
+    accepted: "已收到您的入会申请",
+    confirmation: "事务局核实申请和款项后，会通过电子邮件通知您入会手续已完成。会籍自付款之日起生效，有效期为一年。",
+    card: "使用信用卡支付年费",
+    cardHelp: "付款时请使用申请表上填写的电子邮箱。信用卡每年会自动扣款10,000日元，直至取消。如果您已开通自动续费，无需再次付款。",
+    bank: "查看银行转账信息",
+    bankHelp: "请将年费10,000日元转入后援会指定的银行账户。",
+    uncertain: "暂时无法确认是否已收到您的申请",
+    contact: "为避免重复申请，请先发送电子邮件联系事务局，并提供您的姓名以便核实。",
+    invalid: "请检查申请信息",
+    back: "请使用浏览器的返回按钮，返回表单检查填写的信息。",
+    unavailable: "暂时无法受理申请",
+    limited: "请稍后再试",
+    later: "请稍后再提交申请。",
+  },
+};
 const options = n => Array.from({length:n}, (_,i) => `<option value="${i+1}">${i+1}</option>`).join("");
 
-export function membershipPage(request, env) {
+export function membershipPage(request, env, { official = false } = {}) {
   const url = new URL(request.url);
   const requested = url.searchParams.get("lang");
   const fallback = url.pathname.replace(/\/$/, "").endsWith("/china") ? "zh-Hans" : "ja";
@@ -138,6 +229,9 @@ export function membershipPage(request, env) {
     return new Response(null, { status: 405, headers: { ...headers, Allow: "GET, HEAD" } });
   }
   const copy = copies[language];
+  const formPath = "/fan-club/join";
+  const navigation = Object.entries(languageNames).map(([lang, name]) =>
+    `<a href="${formPath}?lang=${lang}" lang="${lang}">${name}</a>`).join(" ");
   const html = `<!doctype html>
 <html lang="${language}">
 <head>
@@ -150,8 +244,8 @@ export function membershipPage(request, env) {
 <main>
 <h1>${copy.title}</h1>
 <nav>${navigation}</nav>
-<p>${copy.test}</p>
-<form method="post" action="/fan-club/join?lang=${language}">
+<p>${official ? officialCopy[language].intro : copy.test}</p>
+<form method="post" action="${formPath}?lang=${language}">
 <input type="hidden" name="receipt" value="${crypto.randomUUID()}">
 <div class="trap" aria-hidden="true">
 <input name="website" tabindex="-1" autocomplete="off">
@@ -192,7 +286,7 @@ export function membershipPage(request, env) {
 <a href="/fan-club#regulations" target="_blank" rel="noopener">${copy.terms}</a> · <a href="/privacy" target="_blank" rel="noopener">${copy.privacy}</a>
 <label>
 <input type="checkbox" name="consent" value="yes" required=""> ${copy.consent}</label>
-<button type="submit">${copy.submit}</button>
+<button type="submit">${official ? officialCopy[language].submit : copy.submit}</button>
 </form>
 <p>
 <a href="/fan-club">${copy.back}</a>
@@ -201,4 +295,35 @@ export function membershipPage(request, env) {
 </body>
 </html>`;
   return new Response(html, { headers });
+}
+
+
+export function membershipResult(language, state, payment) {
+  const lang = Object.hasOwn(officialCopy, language) ? language : "ja";
+  const copy = officialCopy[lang];
+  const statuses = { accepted: 200, invalid: 400, uncertain: 503, unavailable: 503, limited: 429 };
+  const result = Object.hasOwn(statuses, state) ? state : "uncertain";
+  const title = copy[result];
+  let content;
+  if (result === "accepted") {
+    const guidance = Object.hasOwn(paymentUrls, payment)
+      ? `<p>${copy[payment + "Help"]}</p><p><a href="${paymentUrls[payment]}">${copy[payment]}</a></p>` : "";
+    content = guidance + `<p>${copy.confirmation}</p>`;
+  } else if (result === "uncertain") {
+    content = `<p>${copy.contact}</p><a href="mailto:suzukimai.fanclub@gmail.com">suzukimai.fanclub@gmail.com</a>`;
+  } else {
+    content = `<p>${result === "invalid" ? copy.back : copy.later}</p>`;
+  }
+  const marker = result === "accepted" ? '<meta name="maiviolin-form-received" content="1">' : "";
+  const html = `<!doctype html><html lang="${lang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">${marker}<title>${title}</title>
+<style>html{background:#f6f2ea;color:#192423;font:16px/1.65 system-ui,sans-serif}main{max-width:36rem;margin:auto;padding:1.5rem}h1{font:normal 1.8rem/1.45 Georgia,serif}a{color:#30514c}</style></head><body><main><h1>${title}</h1>${content}<p><a href="/fan-club">${copies[lang].back}</a></p></main></body></html>`;
+  return new Response(html, { status: statuses[result], headers: {
+    "Content-Type": "text/html; charset=utf-8",
+    "Content-Language": lang,
+    "X-Robots-Tag": "noindex, nofollow, noarchive",
+    "Cache-Control": "private, no-store",
+    "Referrer-Policy": "no-referrer",
+    "X-Content-Type-Options": "nosniff",
+    "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'",
+  }});
 }

@@ -72,6 +72,11 @@ async function dispatch(request, env) {
   if (path === '/maiviolin-regional-host.txt') return new Response(null, { status: 404 });
   const newsletter = await handleNewsletter(request);
   if (newsletter) return newsletter;
+  const signup = path === '/fan-club/join' || path === '/fan-club/join/china';
+  const official = url.origin === 'https://maiviolin.com' || url.origin === 'https://www.maiviolin.com';
+  if (signup && official && env.MAI_MEMBERSHIP_MODE === 'open') {
+    return read ? membershipPage(request, env, {official:true}) : handleForm(request, env, {official:true});
+  }
   const membership = await officialMembership(request);
   if (membership) return membership;
   const contact = await handleOfficialContact(request, env);

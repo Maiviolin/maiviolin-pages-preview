@@ -53,3 +53,17 @@ test("unrecognised writes and unsupported methods cannot reach the read-only dep
     assert.equal(response.status, 405);
   }
 });
+
+test("office routing requires both the canonical domain and the open setting", async () => {
+  const canonical = "https://maiviolin.com/fan-club/join?lang=en";
+  const open = {MAI_MEMBERSHIP_MODE:"open"};
+  const live = await pages.fetch(new Request(canonical),open);
+  assert.equal(live.status,200);
+  assert.doesNotMatch(await live.text(),/This is a test form|test submission/i);
+  const disabled = await pages.fetch(new Request(canonical),{});
+  assert.equal(disabled.status,302);
+  const trial = await pages.fetch(new Request(preview+"/fan-club/join?lang=ja"),open);
+  assert.match(await trial.text(),/テスト用/);
+  const crossOrigin = await pages.fetch(new Request(canonical,{method:"POST",headers:{Origin:"https://example.org"}}),open);
+  assert.equal(crossOrigin.status,403);
+});
