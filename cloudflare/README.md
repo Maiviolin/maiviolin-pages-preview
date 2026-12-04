@@ -22,7 +22,9 @@ Upload the contents of `cloudflare/generated-pages` to the Pages project. The di
 | `MAI_PREVIEW_GMAIL_RECIPIENT` | Mailbox configured as the fixed notification recipient in that script |
 | `MAI_PREVIEW_GMAIL_SECRET` | Encrypted secret matching the signing key in the dedicated Apps Script project |
 
-The preview uses its own Pages hostname. The custom domain and DNS are managed separately.
+The preview uses its own Pages hostname. The custom domain and DNS are managed separately. The preview path `/fan-club/official` shows the current official membership information. The separate `/fan-club/join` on Pages is the trial form.
+
+When serving `maiviolin.com`, the Worker routes contact, booking, fan-club feedback and performance review requests to the existing Sites backend. One-time receipts use a separate table in the bound D1 database (`MAI_REGIONAL_RECEIPTS` or the existing `MAI_PREVIEW_FORMS`). The Sites backend resolves receipt callbacks at the canonical domain. The original owner login protects administrative actions. Work image uploads retain their canonical URL and existing authentication. Public review information is available on the preview; the official site controls the Stripe mode and the links it displays.
 
 ## Original standalone Workers connectivity trial
 

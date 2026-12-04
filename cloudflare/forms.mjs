@@ -86,14 +86,18 @@ function enquiryData(p,api) {
     name:field(p.name,booking?300:120), email:emailField(p.email),
     enquiry_type:field(api?p.subject:p.enquiry_type,300), message:field(p.message,booking?32768:5000,{multiline:true})};
 }
-function membershipData(p,language) {
+function birthdayText(p) {
+  if (!p.month && !p.day) return "";
   requireValue(/^(?:0?[1-9]|1[0-2])$/.test(p.month||"") && /^(?:0?[1-9]|[12][0-9]|3[01])$/.test(p.day||""));
   const month=Number(p.month), day=Number(p.day);
   requireValue(day<=[31,29,31,30,31,30,31,31,30,31,30,31][month-1]);
+  return month+"月"+day+"日";
+}
+function membershipData(p,language) {
   requireValue(["card","bank"].includes(p.payment) && p.consent==="yes");
   return {name:field(p.name,120), phonetic:field(p.phonetic,120), email:emailField(p.email),
     postal:field(p.postal,24,{optional:true}), address:field(p.address,300,{optional:true}),
-    notes:field(p.notes,1500,{optional:true,multiline:true}), birthday:month+"月"+day+"日",
+    notes:field(p.notes,1500,{optional:true,multiline:true}), birthday:birthdayText(p),
     payment:p.payment==="card"?"クレジットカード":"銀行振込", consent:"同意する", language:languages[language]};
 }
 function requestData(p) {

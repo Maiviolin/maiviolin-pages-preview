@@ -78,7 +78,7 @@ test("fan-club choices use the public form's Japanese labels",async t=>{
 
 test("invalid dates, incomplete inputs, oversized/foreign requests and read-only routes never send",async t=>{
   const {env,calls}=setup(t);
-  for (const change of [{month:"2",day:"30"},{month:"0"},{month:"4",day:"31"},{phonetic:""},{consent:"no"},{receipt:"short"},{website:"spam"}]) {
+  for (const change of [{month:"",day:"12"},{month:"4",day:""},{month:"2",day:"30"},{month:"0"},{month:"4",day:"31"},{phonetic:""},{consent:"no"},{receipt:"short"},{website:"spam"}]) {
     assert.equal((await post("/fan-club/join",{...membership,...change},env)).status,400);
   }
   assert.equal((await post("/fan-club/join",membership,env,{Origin:"https://unknown.example"})).status,403);
@@ -88,4 +88,19 @@ test("invalid dates, incomplete inputs, oversized/foreign requests and read-only
   assert.equal(await handleForm(new Request(origin+"/concerts"),env),null);
   assert.equal((await handleForm(new Request(origin+"/api/contact"),env)).status,405);
   assert.equal(calls.length,0);
+});
+
+test("trial applications can omit the optional birthday in all three languages", async t => {
+  const { membershipPage } = await import("./membership-page.mjs");
+  const {env,calls}=setup(t);
+  for (const lang of ["ja","zh-Hant","zh-Hans"]) {
+    const path="/fan-club/join?lang="+lang;
+    const html=await membershipPage(new Request(origin+path),env).text();
+    for (const field of ["month","day"]) {
+      assert.match(html, new RegExp('<select [^>]*name="'+field+'">'));
+    }
+    const response=await post(path,{...membership,receipt:randomUUID(),month:"",day:""},env);
+    assert.equal(response.status,200);
+    assert.equal(calls.at(-1).data.birthday,"");
+  }
 });

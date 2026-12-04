@@ -1,3 +1,8 @@
+import { handleIndexing } from './indexing.mjs';
+import { officialMembership } from './official-membership.mjs';
+import { handleNewsletter } from './newsletter.mjs';
+import { handleOfficialContact } from './official-contact.mjs';
+import { handleReview } from './review.mjs';
 import { handleForm } from './forms.mjs';
 import { membershipPage } from './membership-page.mjs';
 import { fixedOrigin, publishedKind, publishedPrefix } from '../lib/public-program-path.mjs';
@@ -60,35 +65,51 @@ async function serveFlyer(request, path) {
   return new Response(null, { status: 502, headers: { 'Cache-Control': 'no-store' } });
 }
 
+async function dispatch(request, env) {
+  const url = new URL(request.url);
+  const path = url.pathname.replace(/\/$/, '') || '/';
+  const read = request.method === 'GET' || request.method === 'HEAD';
+  if (path === '/maiviolin-regional-host.txt') return new Response(null, { status: 404 });
+  const newsletter = await handleNewsletter(request);
+  if (newsletter) return newsletter;
+  const membership = await officialMembership(request);
+  if (membership) return membership;
+  const contact = await handleOfficialContact(request, env);
+  if (contact) return contact;
+  const review = await handleReview(request, env);
+  if (review) return review;
+  if (!read && !/^https:\/\/(?:[a-z0-9-]+\.)?maiviolin-region-test\.pages\.dev$/.test(url.origin)) {
+    return new Response(null, { status: 503, headers: { 'Cache-Control': 'no-store' } });
+  }
+  if (!read) {
+    const handled = await handleForm(request, env);
+    return mark(handled || new Response(null, { status: 405, headers: { Allow: 'GET, HEAD' } }));
+  }
+  if (path === '/fan-club/join' || path === '/fan-club/join/china') return mark(await membershipPage(request, env));
+  if (path === '/api/contact' || path === '/api/fanclub-requests') return mark(new Response(null, {status:405, headers:{Allow:'POST'}}));
+  if (publishedKind(url.pathname) === 'flyer') return mark(await serveFlyer(request, url.pathname));
+  const upstream = new URL(priorDeployment);
+  upstream.pathname = url.pathname;
+  upstream.search = url.search;
+  const headers = new Headers();
+  for (const name of publicHeaders) if (request.headers.has(name)) headers.set(name, request.headers.get(name));
+  try {
+    const fetched = await fetch(upstream.href, { method: request.method, headers, redirect: 'manual' });
+    const response = mark(fetched);
+    response.headers.delete('Set-Cookie');
+    const location = response.headers.get('Location');
+    if (location) {
+      const redirect = new URL(location, upstream);
+      if (redirect.origin === upstream.origin) response.headers.set('Location', url.origin + redirect.pathname + redirect.search + redirect.hash);
+    }
+    return response;
+  } catch {
+    return mark(new Response(null, { status:502, headers:{'Cache-Control':'no-store'} }));
+  }
+}
+
 export default {
-  async fetch(request, env) {
-    const url = new URL(request.url);
-    const path = url.pathname.replace(/\/$/, '') || '/';
-    const read = request.method === 'GET' || request.method === 'HEAD';
-    if (!read) {
-      const handled = await handleForm(request, env);
-      return mark(handled || new Response(null, { status: 405, headers: { Allow: 'GET, HEAD' } }));
-    }
-    if (path === '/fan-club/join' || path === '/fan-club/join/china') return mark(await membershipPage(request, env));
-    if (path === '/api/contact' || path === '/api/fanclub-requests') return mark(new Response(null, {status:405, headers:{Allow:'POST'}}));
-    if (publishedKind(url.pathname) === 'flyer') return mark(await serveFlyer(request, url.pathname));
-    const upstream = new URL(priorDeployment);
-    upstream.pathname = url.pathname;
-    upstream.search = url.search;
-    const headers = new Headers();
-    for (const name of publicHeaders) if (request.headers.has(name)) headers.set(name, request.headers.get(name));
-    try {
-      const fetched = await fetch(upstream.href, { method: request.method, headers, redirect: 'manual' });
-      const response = mark(fetched);
-      response.headers.delete('Set-Cookie');
-      const location = response.headers.get('Location');
-      if (location) {
-        const redirect = new URL(location, upstream);
-        if (redirect.origin === upstream.origin) response.headers.set('Location', url.origin + redirect.pathname + redirect.search + redirect.hash);
-      }
-      return response;
-    } catch {
-      return mark(new Response(null, { status:502, headers:{'Cache-Control':'no-store'} }));
-    }
+  fetch(request, env) {
+    return handleIndexing(request, () => dispatch(request, env));
   },
 };
