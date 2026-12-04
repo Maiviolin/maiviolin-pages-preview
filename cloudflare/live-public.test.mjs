@@ -86,3 +86,21 @@ test("range requests and HEAD do not turn the trusted public audio into an HTML 
   assert.equal(head.body,null);
   assert.equal((await livePublic(make(path),async()=>new Response("Error",{headers:{"Content-Type":"text/html"}}))).status,503);
 });
+
+test("visitor-page chunks omitted from the concert bundle can use their live public asset URL",async()=>{
+  for (const path of ["/assets/page-abcdefg.css","/assets/contact-client-AbCd12345.js"]) {
+    const fetched=[];
+    const r=await livePublic(make(path),async url=>{
+      fetched.push(url);
+      if (url.includes(publishedPrefix)) return published(null,"text/html",404);
+      return new Response("current",{headers:{"Content-Type":path.endsWith(".css") ? "text/css":"text/javascript"}});
+    });
+    assert.deepEqual(fetched,[fixedOrigin+publishedPrefix+path,fixedOrigin+path]);
+    assert.equal(await r.text(),"current");
+  }
+  const admin="/assets/AdminPageClient-abcdefg.js";
+  assert.equal(await livePublic(make(admin),async url=>{
+    assert.equal(url,fixedOrigin+publishedPrefix+admin);
+    return published(null,"text/html",404);
+  }),null);
+});

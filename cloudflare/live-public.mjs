@@ -80,9 +80,17 @@ export async function livePublic(request, transport = fetch) {
   // loop after the domain moves. Refuse all unexpected upstream redirects.
   let reply;
   try {
-    reply = await transport(fixedOrigin + target.path, {
-      method:request.method, headers, redirect:"manual", cache:"no-store", signal:AbortSignal.timeout(12000),
-    });
+    const options = { method:request.method, headers, redirect:"manual", cache:"no-store", signal:AbortSignal.timeout(12000) };
+    reply = await transport(fixedOrigin + target.path,options);
+    // The published mirror includes concert bundles. The release also serves
+    // visitor-page chunks, contact-client and legacy-site under /assets.
+    // Admin and connection-test bundles use separate names and are excluded.
+    if (versioned && reply.status === 404 && reply.headers.get("X-Mai-Publication") === "live-v1" &&
+        /^\/assets\/(?:page|contact-client|legacy-site)-[\w-]{7,}(?:\.[a-f\d]{10})?\.(?:css|js)$/.test(url.pathname)) {
+      await reply.body?.cancel();
+      reply = await transport(fixedOrigin + url.pathname,options);
+      target.published = false;
+    }
   } catch {
     // Old open tabs may still need a content-hashed bundle from the previous release.
     return versioned ? null : unavailable();
