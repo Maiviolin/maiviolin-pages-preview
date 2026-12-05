@@ -9,7 +9,7 @@ const maxImage = 6 * 1024 * 1024;
 const chunkBytes = 192 * 1024;
 const maxAudio = 20 * 1024 * 1024;
 const audioChunkBytes = 768 * 1024;
-const mediaTypes = { jpg:/^image\/jpeg$/i, png:/^image\/png$/i, webp:/^image\/webp$/i, m4a:/^audio\/(?:mp4|x-m4a)$/i };
+const mediaTypes = { jpg:/^image\/jpeg$/i, jpeg:/^image\/jpeg$/i, png:/^image\/png$/i, webp:/^image\/webp$/i, m4a:/^audio\/(?:mp4|x-m4a)$/i };
 const initialized = new WeakMap();
 const checks = new WeakMap();
 const manifests = new WeakMap();
@@ -243,7 +243,7 @@ async function storeImage(db,row,path,response,startedAt,transport) {
   const jpeg=bytes[0]===255 && bytes[1]===216 && bytes[2]===255;
   const webp=String.fromCharCode(...bytes.subarray(0,4))==='RIFF' && String.fromCharCode(...bytes.subarray(8,12))==='WEBP';
   const png=[137,80,78,71,13,10,26,10].every((n,i)=>bytes[i]===n);
-  const signature={jpg:jpeg,png,webp};
+  const signature={jpg:jpeg,jpeg,png,webp};
   if (!signature[path.split('.').pop()]) return false;
   // A unique manifest prevents concurrent writes with the same millisecond from
   // mixing bytes. Only the batch whose manifest won the guarded upsert can write.

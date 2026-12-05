@@ -97,7 +97,7 @@ def verify_html(path):
         raise ValueError("Unverified live visitor HTML: "+path)
 def verify_media(path):
     expected = (args.site/"public"/path.lstrip("/")).read_bytes()
-    mime = {".webp":"image/webp", ".jpg":"image/jpeg", ".png":"image/png", ".m4a":"audio/mp4"}[Path(path).suffix]
+    mime = {".webp":"image/webp", ".jpg":"image/jpeg", ".jpeg":"image/jpeg", ".png":"image/png", ".m4a":"audio/mp4"}[Path(path).suffix]
     if read_live(path,mime) != expected:
         raise ValueError("Official visitor media differs from reviewed bytes: "+path)
     if mime == "audio/mp4":

@@ -67,8 +67,14 @@ export async function regionalPublication(request,env,ctx) {
     return Response.json(state,{status:recent(state)?200:503,headers:noStore});
   }
   if (!['GET','HEAD'].includes(request.method) || !(previewHost.test(url.hostname) || url.hostname === 'maiviolin.com')) return null;
+  // Vinext chooses language links from the browser pathname. Canonicalize the
+  // printed QR and other approved visitor paths before the client hydrates.
+  const canonical = url.pathname.endsWith('/') && url.pathname.slice(0,-1);
+  if (canonical && isPublishedVisitorPage(canonical)) {
+    return new Response(null,{status:308,headers:{Location:canonical+url.search,'Cache-Control':'no-store'}});
+  }
   let path = resourcePath(request,url);
-  if (excludedAsset(path)) return error(404);
+  if (excludedAsset(path) || /^\/(?:en|de|zh-hant)\/fanclub-(?:contact|requests)(?:\.rsc)?$/.test(path)) return error(404);
   if (path === '/_vinext/image') {
     const image = url.searchParams.get('url') || '';
     if (isPublishedVisitorMedia(image) && !image.endsWith('.m4a') || knownPublication(image) && /^\/(?:concerts|images)\//.test(image)) path = image;

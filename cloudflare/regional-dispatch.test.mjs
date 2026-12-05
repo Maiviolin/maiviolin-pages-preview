@@ -188,8 +188,8 @@ test('the current and following releases can warm unbundled visitor HTML, Flight
     }
   },build);
   const opts={headers:{'X-Mai-Expected-Build':build,'X-Mai-Refresh':'1'}};
-  assert.equal(visitorPages.length,29);
-  assert.equal(visitorMedia.length,28);
+  assert.equal(visitorPages.length,43);
+  assert.equal(visitorMedia.length,37);
   for(const path of [...visitorPages.flatMap(p=>[p,p+'.rsc']),...visitorMedia,js,empty]){
     const warm=await get(path,opts);
     assert.equal(warm.status,200,path);
@@ -212,7 +212,28 @@ test('the current and following releases can warm unbundled visitor HTML, Flight
     const head=await get(path,{method:'HEAD'});
     assert.equal(head.headers.get('X-Mai-Build'),build);
     assert.equal(head.body,null);
+    for(const method of ['GET','HEAD']) {
+      const query='?utm_source=printed%20QR&lang=de&tag=1&tag=2';
+      const redirect=await get(path+'/'+query,{method});
+      assert.equal(redirect.status,308,path);
+      assert.equal(redirect.headers.get('Location'),path+query);
+      assert.equal(redirect.body,null);
+    }
   }
+  for(const prefix of ['', '/en', '/de', '/zh-hant']) {
+    const landing=prefix+'/violinist';
+    const qr=await get(landing+'/?utm_source=qr#introduction-next');
+    assert.equal(qr.headers.get('Location'),landing+'?utm_source=qr');
+    assert.equal(await (await get(qr.headers.get('Location'))).text(),html(landing));
+    for(const destination of ['/contact','/booking','/biography','/story#my-story','/music-video','/discography']) {
+      const path=prefix+destination;
+      assert.equal(await (await get(path)).text(),html(path.split('#')[0]));
+    }
+  }
+  const album=await get('/images/album-les-ailes.jpeg',{headers:{Range:'bytes=0-2'}});
+  assert.equal(album.status,206);
+  assert.equal(album.headers.get('Content-Type'),'image/jpeg');
+  assert.deepEqual(new Uint8Array(await album.arrayBuffer()),new Uint8Array([255,216,255]));
   const poster='/fan-club/bank-transfer.jpg';
   const img=await get('/_vinext/image?url='+encodeURIComponent(poster)+'&w=1600&q=75');
   assert.equal(img.headers.get('Content-Type'),'image/jpeg');
@@ -220,6 +241,12 @@ test('the current and following releases can warm unbundled visitor HTML, Flight
   assert.equal(await (await get(js)).text(),'export default 7');
   assert.equal(await (await get(empty)).text(),'');
   assert.equal(before,calls.length,'no origin request for warmed visitor routes and dependencies');
+  for(const prefix of ['/en','/de','/zh-hant']) {
+    for(const page of ['/fanclub-contact','/fanclub-requests']) {
+      assert.equal((await get(prefix+page)).status,404);
+      assert.equal((await get(prefix+page+'.rsc')).status,404);
+    }
+  }
   const join=await get('/fan-club/join?lang=zh-Hant');
   assert.match(await join.text(),/<form/);
   const alias=await get('/de/fan-club',{},'https://maiviolin.com');
