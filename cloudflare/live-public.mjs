@@ -34,7 +34,8 @@ function targetFor(request, url) {
   }
   const published = publishedKind(path);
   if (published && published !== "flyer") {
-    const type = published === "browser" ? (path.endsWith(".css") ? "css" : "js") : published;
+    const type = published === "browser" ? (path.endsWith(".css") ? "css" : "js")
+      : published === "visitor-media" ? "photo" : published;
     return { path: publishedPrefix + path, type, published:true };
   }
   if (plain) return { path, type: path.endsWith(".rsc") ? "rsc" : "page" };
@@ -46,7 +47,7 @@ function targetFor(request, url) {
     const source = url.searchParams.get("url") || "";
     const width = url.searchParams.get("w") || "";
     const quality = url.searchParams.get("q") || "75";
-    if (source.includes("..") || !(picture.test(source) || publishedKind(source) === "flyer" && !source.endsWith(".pdf"))
+    if (source.includes("..") || !(picture.test(source) || publishedKind(source) === "visitor-media" || publishedKind(source) === "flyer" && !source.endsWith(".pdf"))
       || !/^[1-9]\d{0,3}$/.test(width) || !/^(?:[1-9]\d?|100)$/.test(quality)) return null;
     return { path: path + "?" + new URLSearchParams({url:source,w:width,q:quality}), type:"photo" };
   }
@@ -133,6 +134,6 @@ export async function livePublic(request, transport = fetch) {
   }
   const output = new Headers({"X-Mai-Content":"published-live","X-Content-Type-Options":"nosniff"});
   for (const name of forwarded) if (reply.headers.has(name)) output.set(name,reply.headers.get(name));
-  if (document || (!versioned && !target.published)) output.set("Cache-Control","no-store");
+  if (document || type === "photo" && publishedKind(url.pathname) === "visitor-media" || (!versioned && !target.published)) output.set("Cache-Control","no-store");
   return new Response(bodyless || request.method === "HEAD" ? null : reply.body,{status:reply.status,headers:output});
 }

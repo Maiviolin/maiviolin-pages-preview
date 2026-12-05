@@ -1,3 +1,4 @@
+import { byteRange } from './byte-range.mjs';
 import { programRelease } from './program-release.mjs';
 
 export const compiledBuild = programRelease.buildId;
@@ -6,15 +7,6 @@ export const knownPublication = path => Object.hasOwn(programRelease.entries, pa
 export const excludedAsset = path => programRelease.denied?.includes(path);
 const baseHeaders = { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
   'X-Mai-Content': 'regional-publication', 'X-Mai-Build': compiledBuild };
-
-function byteRange(header, size) {
-  if (!header) return [0, size - 1];
-  const match = /^bytes=(\d*)-(\d*)$/.exec(header);
-  if (!match || (!match[1] && !match[2])) return null;
-  const start = match[1] ? Number(match[1]) : Math.max(0, size - Number(match[2]));
-  const end = match[1] && match[2] ? Math.min(size - 1, Number(match[2])) : size - 1;
-  return Number.isSafeInteger(start) && Number.isSafeInteger(end) && start >= 0 && start <= end ? [start, end] : null;
-}
 
 export async function readCompiled(request, env, path) {
   if (!knownPublication(path) || !env.ASSETS) return null;

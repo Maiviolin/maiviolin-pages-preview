@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { livePublic } from "./live-public.mjs";
-import { fixedOrigin, publishedPrefix } from "../lib/public-program-path.mjs";
+import { fixedOrigin, publishedKind, publishedPrefix } from "../lib/public-program-path.mjs";
 
 const preview = "https://maiviolin-region-test.pages.dev";
 const make = (path,init) => new Request(preview + path,init);
@@ -33,9 +33,10 @@ test("design, images, documents and accepted optimizer paths are read from the o
     ["/fan-club/guide.pdf","application/pdf"],["/audio/archive/concert.m4a","audio/mp4"],
     ["/_vinext/image?url=%2Fimages%2Fportrait.jpg&w=640&q=75","image/webp"]]) {
     const r=await livePublic(make(path),async (url,options)=>{
-      assert.equal(url,fixedOrigin+path);
+      const mirrored=["page","visitor-media"].includes(publishedKind(path));
+      assert.equal(url,fixedOrigin+(mirrored ? publishedPrefix : "")+path);
       assert.equal(options.redirect,"manual");
-      return new Response("current",{headers:{"Content-Type":type,"Cache-Control":"public, max-age=31536000","Set-Cookie":"sensitive"}});
+      return new Response("current",{headers:{"X-Mai-Publication":"live-v1","Content-Type":type,"Cache-Control":"public, max-age=31536000","Set-Cookie":"sensitive"}});
     });
     assert.equal(await r.text(),"current");
     assert.equal(r.headers.get("X-Mai-Content"),"published-live");

@@ -8,7 +8,10 @@ import re
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
+from time import sleep
+from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
+from visitor_contract import visitor_contract
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--site", type=Path, required=True)
@@ -50,14 +53,26 @@ def read_rsc(text, path):
 prefix = "https://mai-suzuki-violinist.clair-de-lune-mai-s.chatgpt.site/_regional/published"
 def read_live(path, expected_type):
     req = Request(prefix+path,headers={"Accept":expected_type,"Cache-Control":"no-cache"})
-    with urlopen(req,timeout=30) as reply:
-        ctype = reply.headers.get_content_type()
-        valid_type = (ctype in {"application/javascript","text/javascript"}) if expected_type == "text/javascript" else ctype == expected_type
-        if reply.geturl() != prefix+path or reply.status != 200 or reply.headers.get("X-Mai-Publication") != "live-v1" or not valid_type:
-            raise ValueError("Unverified public body for "+path)
-        return reply.read()
+    for attempt in range(3):
+        try:
+            with urlopen(req,timeout=30) as reply:
+                ctype = reply.headers.get_content_type()
+                valid_type = (ctype in {"application/javascript","text/javascript"}) if expected_type == "text/javascript" else ctype == expected_type
+                if reply.geturl() != prefix+path or reply.status != 200 or reply.headers.get("X-Mai-Publication") != "live-v1" or not valid_type:
+                    raise ValueError("Unverified public body for "+path)
+                return reply.read()
+        except HTTPError as error:
+            if attempt == 2 or error.code not in (429, 502, 503, 504):
+                raise
+        except (TimeoutError, URLError):
+            if attempt == 2:
+                raise
+        sleep(1 + attempt)
 
-listings = ["/.rsc","/concerts.rsc","/en/concerts.rsc","/de/concerts.rsc","/zh-hant/concerts.rsc"]
+
+visitor_pages, visitor_media = visitor_contract()
+listings = ["/.rsc","/concerts.rsc","/en/concerts.rsc","/de/concerts.rsc","/zh-hant/concerts.rsc",
+            *(path + ".rsc" for path in visitor_pages)]
 def verify_rsc(path):
     remote = read_live(path, "text/x-component").decode()
     local = (args.documents/docs[path]).read_text()
@@ -69,6 +84,16 @@ def verify_rsc(path):
     refs = lambda s: set(re.findall(r"/assets/[\w.$-]+\.(?:js|css)",s))
     if refs(remote) != refs(local):
         raise ValueError("Client resource references mismatch for "+path)
+def verify_html(path):
+    text = read_live(path, "text/html").decode()
+    canonical = '<link rel="canonical" href="https://maiviolin.com' + path + '"'
+    if canonical not in text or live_id not in text or "</html>" not in text:
+        raise ValueError("Unverified live visitor HTML: "+path)
+def verify_media(path):
+    expected = (args.site/"public"/path.lstrip("/")).read_bytes()
+    mime = "image/webp" if path.endswith(".webp") else "image/jpeg"
+    if read_live(path,mime) != expected:
+        raise ValueError("Official visitor image differs from reviewed bytes: "+path)
 def verify_asset(path):
     mime = "text/css" if path.endswith(".css") else "text/javascript"
     expected = (client/path.lstrip("/")).read_bytes()
@@ -77,6 +102,8 @@ def verify_asset(path):
         raise ValueError("Official asset differs from reviewed bytes: "+path)
 with ThreadPoolExecutor(max_workers=5) as pool:
     list(pool.map(verify_rsc,listings))
+    list(pool.map(verify_html,visitor_pages))
+    list(pool.map(verify_media,visitor_media))
     assets = [p for p in manifest["entries"] if p.startswith("/assets/") and p.endswith((".js",".css"))]
     list(pool.map(verify_asset,assets))
 
@@ -128,4 +155,5 @@ staged_out.rename(args.output)
 work_stage.cleanup()
 pack_stage.cleanup()
 print("Verified live build ID on",len(listings),"live RSCs and exact bytes for",len(assets),"official assets.")
+print("Verified",len(visitor_pages),"live visitor canonicals and",len(visitor_media),"visitor images.")
 print("Resealed",len(docs),"documents; all static representations retain exactly the reviewed bytes.")

@@ -1,5 +1,5 @@
 import { register } from 'node:module';
-import { readFile, writeFile, mkdir } from 'node:fs/promises';
+import { writeFile, mkdir } from 'node:fs/promises';
 import { dirname, resolve, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -13,7 +13,7 @@ register('data:text/javascript,' + encodeURIComponent(
   'export async function resolve(s,c,next){if(s==="cloudflare:workers") return {shortCircuit:true,url:' +
   JSON.stringify(stub) + '};return next(s,c)}'), import.meta.url);
 const { default: worker } = await import(pathToFileURL(join(src, 'dist/server/index.js')));
-const { fixedOrigin, publishedPrefix, officialOrigin } = await import(pathToFileURL(join(src, 'lib/public-program-path.mjs')));
+const { fixedOrigin, publishedPrefix, officialOrigin, publishedKind, visitorPages } = await import(pathToFileURL(join(src, 'lib/public-program-path.mjs')));
 const origin = fixedOrigin + publishedPrefix;
 async function render(path, kind) {
   const response = await worker.fetch(new Request(origin + path), {}, {waitUntil() {}});
@@ -44,17 +44,26 @@ const documents = new Map([['/sitemap.xml', ['sitemap.xml', sitemap]]]);
 const pages = new Set(['/','/en','/de','/zh-hant']);
 for (const [, loc] of sitemap.matchAll(/<loc>([^<]+)<\/loc>/g)) {
   const url = new URL(loc);
-  if (url.origin === officialOrigin && /^(?:\/(?:en|zh-hant|de))?\/concerts(?:\/[a-z\d-]+)?$/.test(url.pathname)) {
+  if (url.origin === officialOrigin && !url.search && !url.hash && publishedKind(url.pathname) === 'page') {
     pages.add(url.pathname);
   }
 }
 if (!['','/en','/de','/zh-hant'].every(lang => pages.has(lang + '/concerts'))) throw Error('Missing concert locales');
+for (const path of visitorPages) {
+  if (!pages.has(path)) throw Error('Visitor page missing from public sitemap: ' + path);
+}
 for (const path of pages) {
   const base = path.replace(/^\//, '');
   const rel = base ? base + '/' : '';
-  documents.set(path, [rel + 'index.html', await render(path,'html')]);
+  const html = await render(path,'html');
+  if (visitorPages.includes(path) && !html.includes('<link rel="canonical" href="' + officialOrigin + path + '"')) {
+    throw Error('Unexpected visitor canonical: ' + path);
+  }
+  documents.set(path, [rel + 'index.html', html]);
   const rsc = (path === '/' ? '/' : path) + '.rsc';
-  documents.set(rsc, [rel + 'index.rsc', await render(rsc,'rsc')]);
+  const model = await render(rsc,'rsc');
+  if (!html.includes(parseDeployment(model,rsc))) throw Error('HTML and RSC build mismatch: ' + path);
+  documents.set(rsc, [rel + 'index.rsc', model]);
 }
 documents.set('/news-feed.xml', ['news-feed.xml', await render('/news-feed.xml','xml')]);
 const buildIds = new Set();

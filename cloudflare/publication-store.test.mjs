@@ -14,6 +14,7 @@ function official(body,type='text/x-component') {
 function database(sqlite=new DatabaseSync(':memory:')) {
   const prepare=(sql,params=[])=>({
     first:()=>sqlite.prepare(sql).get(...params) || null,
+    all:()=>({results:sqlite.prepare(sql).all(...params)}),
     run:()=>({meta:{changes:sqlite.prepare(sql).run(...params).changes}}),
     bind:(...params)=>prepare(sql,params),
   });
@@ -116,4 +117,32 @@ test('unavailable D1 or upstream cannot enable a fallback',async()=>{
   assert.deepEqual(await refreshPublication({},async()=>official(doc(build1))),{build:null,ready:false,checkedAt:0,generation:0});
   assert.equal(await publicationWithdrawn({},build1,'/concerts'),true);
   assert.equal(await readPublication({},build1,'/concerts'),null);
+});
+
+test('verified visitor images preserve multichunk bytes, ranges, version guards and removals',async t=>{
+  const path='/images/mai-suzuki-portrait.jpg', env={MAI_PREVIEW_FORMS:database()};
+  const now=Date.now(); t.mock.method(Date,'now',()=>now);
+  const probe=async()=>official(doc(build1));
+  await refreshPublication(env,probe);
+  const bytes=Uint8Array.from({length:520000},(_,i)=>i%239);
+  bytes.set([255,216,255]);
+  assert.equal(await storePublication(env,build1,path,official(bytes,'image/webp'),now,probe),false);
+  assert.equal(await storePublication(env,build1,path,official('not an image','image/jpeg'),now,probe),false);
+  assert.equal(await storePublication(env,build1,path,official(bytes,'image/jpeg'),now,async()=>official(doc(build2))),false);
+  assert.equal(await storePublication(env,build1,path,official(bytes,'image/jpeg'),now,probe),true);
+  const saved=await readPublication(env,build1,path);
+  assert.equal(saved.headers.get('Content-Length'),String(bytes.length));
+  assert.deepEqual(new Uint8Array(await saved.arrayBuffer()),bytes);
+  const request=(method,range)=>new Request(origin+path,{method,headers:range ? {Range:range}:{}});
+  const range=await readPublication(env,build1,path,request('GET','bytes=193000-395000'));
+  assert.equal(range.status,206);
+  assert.deepEqual(new Uint8Array(await range.arrayBuffer()),bytes.slice(193000,395001));
+  const head=await readPublication(env,build1,path,request('HEAD'));
+  assert.equal(head.body,null);
+  assert.equal((await readPublication(env,build1,path,request('GET','bytes=520000-'))).status,416);
+  assert.equal(await storePublication(env,build1,path,official(new Uint8Array([255,216,255,0]),'image/jpeg'),now,probe),false);
+  assert.deepEqual(new Uint8Array(await (await readPublication(env,build1,path)).arrayBuffer()),bytes);
+  assert.equal(await storePublication(env,build1,'/images/private-portrait.jpg',official(bytes,'image/jpeg'),now,probe),false);
+  assert.equal(await notePublicationRemoval(env,build1,path,now),true);
+  assert.equal(await readPublication(env,build1,path),null);
 });

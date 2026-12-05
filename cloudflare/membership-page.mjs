@@ -63,7 +63,7 @@ const copies = {
     "card": "信用卡（年费10,000日元，每年自动续期，直至取消）",
     "bank": "银行转账",
     "terms": "会员规约",
-    "privacy": "个人资料处理方式",
+    "privacy": "个人资料处理方式（繁体中文）",
     "consent": "我已阅读并同意会员规约及个人资料处理方式。",
     "submit": "提交测试申请",
     "back": "后援会介绍"
@@ -229,6 +229,8 @@ export function membershipPage(request, env, { official = false } = {}) {
     return new Response(null, { status: 405, headers: { ...headers, Allow: "GET, HEAD" } });
   }
   const copy = copies[language];
+  const privacyLanguage = language === "zh-Hans" ? "zh-Hant" : language;
+  const privacyPath = (privacyLanguage === "ja" ? "" : "/" + privacyLanguage.toLowerCase()) + "/privacy";
   const formPath = "/fan-club/join";
   const navigation = Object.entries(languageNames).map(([lang, name]) =>
     `<a href="${formPath}?lang=${lang}" lang="${lang}">${name}</a>`).join(" ");
@@ -283,7 +285,7 @@ export function membershipPage(request, env, { official = false } = {}) {
 <label>
 <input type="radio" name="payment" value="bank" required=""> ${copy.bank}</label>
 </fieldset>
-<a href="/fan-club#regulations" target="_blank" rel="noopener">${copy.terms}</a> · <a href="/privacy" target="_blank" rel="noopener">${copy.privacy}</a>
+<a href="/fan-club#regulations" target="_blank" rel="noopener">${copy.terms}</a> · <a href="${privacyPath}" hreflang="${privacyLanguage}" target="_blank" rel="noopener">${copy.privacy}</a>
 <label>
 <input type="checkbox" name="consent" value="yes" required=""> ${copy.consent}</label>
 <button type="submit">${official ? officialCopy[language].submit : copy.submit}</button>

@@ -6,6 +6,7 @@ import json
 import re
 from collections import defaultdict
 from pathlib import Path
+from visitor_contract import visitor_contract
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--site", type=Path, required=True, help="Built and privacy-reviewed source tree")
@@ -35,11 +36,15 @@ if list(pack_dir.iterdir()):
     raise ValueError("Use a new output directory to avoid mixing releases")
 
 mapping = json.loads((docs/"document-map.json").read_text())
+visitor_pages, visitor_media = visitor_contract()
+required = set(visitor_pages) | {path + ".rsc" for path in visitor_pages}
+if missing := required - mapping.keys():
+    raise ValueError("Missing visitor documents: " + ", ".join(sorted(missing)))
 groups = defaultdict(dict)
 combined = []
 build_ids = set()
 for url, path in mapping.items():
-    if not re.fullmatch(r"(?:/(?:en|de|zh-hant))?(?:/concerts(?:/[a-z\d-]+)?)?(?:\.rsc)?|/|/\.rsc|/(?:news-feed|sitemap)\.xml", url):
+    if url not in required and not re.fullmatch(r"(?:/(?:en|de|zh-hant))?(?:/concerts(?:/[a-z\d-]+)?)?(?:\.rsc)?|/|/\.rsc|/(?:news-feed|sitemap)\.xml", url):
         raise ValueError("Unapproved public route: "+url)
     source = docs / path
     body = source.read_text()
@@ -85,6 +90,11 @@ for prefix in ["concerts","images"]:
         path = "/" + file.relative_to(public).as_posix()
         if path in corpus:
             groups["media"][path] = file
+for path in visitor_media:
+    file = public/path.lstrip("/")
+    if not file.is_file() or path not in corpus:
+        raise ValueError("Missing referenced visitor image: "+path)
+    groups["media"][path] = file
 favicon = public / "favicon.svg"
 if favicon.is_file() and "/favicon.svg" in corpus:
     groups["media"]["/favicon.svg"] = favicon

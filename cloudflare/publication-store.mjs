@@ -1,8 +1,11 @@
-import { fixedOrigin, officialOrigin, publishedKind, publishedPrefix } from "../lib/public-program-path.mjs";
+import { byteRange } from './byte-range.mjs';
+import { fixedOrigin, isPublishedVisitorPage, officialOrigin, publishedKind, publishedPrefix } from "../lib/public-program-path.mjs";
 
 const minute = 60000;
 const freshness = 60 * minute;
 const maxObject = 1024 * 1024;
+const maxImage = 6 * 1024 * 1024;
+const chunkBytes = 192 * 1024;
 const initialized = new WeakMap();
 const checks = new WeakMap();
 const manifests = new WeakMap();
@@ -14,6 +17,7 @@ const blank = () => ({build:null, ready:false, checkedAt:0, generation:0});
 const binding = env => env?.MAI_REGIONAL_PUBLICATION || env?.MAI_PREVIEW_FORMS;
 const ddl = [
   'CREATE TABLE IF NOT EXISTS mai_pub_state_v1 (id INTEGER PRIMARY KEY CHECK(id=1), build TEXT NOT NULL, checked INTEGER NOT NULL, epoch INTEGER NOT NULL)',
+  'CREATE TABLE IF NOT EXISTS mai_pub_image_v1 (epoch INTEGER NOT NULL, path TEXT NOT NULL, part INTEGER NOT NULL, observed INTEGER NOT NULL, data TEXT NOT NULL, PRIMARY KEY(epoch,path,part)) WITHOUT ROWID',
   'CREATE TABLE IF NOT EXISTS mai_pub_object_v1 (epoch INTEGER NOT NULL, path TEXT NOT NULL, observed INTEGER NOT NULL, body TEXT, headers TEXT, PRIMARY KEY(epoch,path)) WITHOUT ROWID',
 ];
 
@@ -35,25 +39,29 @@ function current(row, build, now = Date.now()) {
   return row && row.build === build && row.checked > now - freshness && row.checked <= now;
 }
 
-function flightBuild(wire) {
+function flightModel(wire) {
   const root = /^0:(.*)$/m.exec(wire);
   if (!root) return null;
   try {
-    const id = JSON.parse(root[1]).__artifactCompatibility?.deploymentVersion;
-    return typeof id === 'string' && uuid.test(id) ? id.toLowerCase() : null;
+    const model=JSON.parse(root[1]);
+    return uuid.test(model.__artifactCompatibility?.deploymentVersion || '') ? model : null;
   } catch { return null; }
 }
 
-export function releaseBuild(text) {
+function releaseModel(text) {
   if (typeof text !== 'string' || !text.includes('__artifactCompatibility')) return null;
-  if (!/^\s*</.test(text)) return flightBuild(text);
+  if (!/^\s*</.test(text)) return flightModel(text);
   // Read only Vinext's embedded Flight chunks. Visitor-visible prose and
   // metadata can also contain strings that resemble deployment identifiers.
   const chunks=[];
   for (const match of text.matchAll(/self\.__VINEXT_RSC_CHUNKS__\.push\(("(?:\\[\s\S]|[^"\\])*")\)/g)) {
     try { chunks.push(JSON.parse(match[1])); } catch { return null; }
   }
-  return flightBuild(chunks.join(''));
+  return flightModel(chunks.join(''));
+}
+
+export function releaseBuild(text) {
+  return releaseModel(text)?.__artifactCompatibility.deploymentVersion.toLowerCase() || null;
 }
 
 async function boundedText(response) {
@@ -116,6 +124,7 @@ export async function refreshPublication(env, transport=fetch, compiledBuild=nul
         // from an older read must never replace a newer observed release.
         await db.batch([
           db.prepare('INSERT INTO mai_pub_state_v1(id,build,checked,epoch) VALUES(1,?,?,?) ON CONFLICT(id) DO UPDATE SET epoch=CASE WHEN build=excluded.build THEN epoch ELSE excluded.epoch END, build=excluded.build, checked=excluded.checked WHERE excluded.checked>checked').bind(build,started,started),
+          db.prepare('DELETE FROM mai_pub_image_v1 WHERE epoch<>(SELECT epoch FROM mai_pub_state_v1 WHERE id=1)'),
           db.prepare('DELETE FROM mai_pub_object_v1 WHERE epoch<>(SELECT epoch FROM mai_pub_state_v1 WHERE id=1)'),
         ]);
       })().catch(()=>{})};
@@ -129,13 +138,14 @@ export async function refreshPublication(env, transport=fetch, compiledBuild=nul
 function classify(path) {
   if (typeof path !== 'string' || path.length>256 || /[?#%]/.test(path)) return null;
   const kind = publishedKind(path);
+  if (kind === 'visitor-media') return {kind,pattern:path.endsWith('.webp') ? /^image\/webp$/i : /^image\/jpeg$/i};
   if (kind === 'xml') return {kind, pattern:/^(?:text\/xml|application\/(?:xml|rss\+xml|atom\+xml))$/i};
   if (kind === 'browser' && hashAsset.test(path) && !/admin|backup|connection-check|stage-test/i.test(path))
     return {kind, pattern:path.endsWith('.js')?/^(?:application|text)\/(?:x-)?javascript$/i:/^text\/css$/i};
   if (kind !== 'page' && kind !== 'rsc') return null;
   const page = path === '/index.rsc' || path==='/.rsc' || path==='/' ? '' : path.replace(/\.rsc$/,'');
-  if (!rootDoc.test(page) && !detailDoc.test(page)) return null;
-  return {kind, detail:detailDoc.test(page) ? page:null, pattern:kind==='page'?/^text\/html$/i:/^text\/x-component$/i};
+  if (!rootDoc.test(page) && !detailDoc.test(page) && !isPublishedVisitorPage(page)) return null;
+  return {kind, visitor:isPublishedVisitorPage(page) ? page:null, detail:detailDoc.test(page) ? page:null, pattern:kind==='page'?/^text\/html$/i:/^text\/x-component$/i};
 }
 
 function urlsInSitemap(xml) {
@@ -188,14 +198,58 @@ function otherRepresentation(path) {
   return path;
 }
 
-async function put(db,row,path,start,body,headers,existingOnly=false) {
-  if (!Number.isSafeInteger(start) || start> Date.now()) return false;
-  const reply=await db.prepare(
+function putStatement(db,row,path,start,body,headers,existingOnly) {
+  return db.prepare(
     'INSERT INTO mai_pub_object_v1(epoch,path,observed,body,headers) SELECT epoch,?,?,?,? FROM mai_pub_state_v1 WHERE id=1 AND epoch=? AND build=? AND checked>? AND epoch<=? '+
     'AND (?=0 OR EXISTS (SELECT 1 FROM mai_pub_object_v1 WHERE epoch=? AND path IN (?,?))) '+
     'ON CONFLICT(epoch,path) DO UPDATE SET observed=excluded.observed,body=excluded.body,headers=excluded.headers WHERE excluded.observed>observed OR (excluded.observed=observed AND excluded.body IS NULL)'
-  ).bind(path,start,body,headers,row.epoch,row.build,Date.now()-freshness,start,existingOnly?1:0,row.epoch,path,otherRepresentation(path)).run();
+  ).bind(path,start,body,headers,row.epoch,row.build,Date.now()-freshness,start,existingOnly?1:0,row.epoch,path,otherRepresentation(path));
+}
+
+async function put(db,row,path,start,body,headers,existingOnly=false) {
+  if (!Number.isSafeInteger(start) || start > Date.now()) return false;
+  const reply=await putStatement(db,row,path,start,body,headers,existingOnly).run();
   return Number(reply.meta?.changes)>0;
+}
+
+// D1 rows stay below the per-row ceiling even when an approved portrait is
+// replaced with a larger image. Both the manifest and its chunks commit in one
+// batch under the same release/observation guard as HTML and Flight.
+async function storeImage(db,row,path,response,startedAt,transport) {
+  if (!response.body || Number(response.headers.get('Content-Length')) > maxImage ||
+      !Number.isSafeInteger(startedAt) || startedAt > Date.now()) return false;
+  const reader=response.body.getReader(), parts=[];
+  let size=0;
+  try {
+    while (true) {
+      const {done,value}=await reader.read();
+      if (done) break;
+      size+=value.byteLength;
+      if (size>maxImage) {void reader.cancel().catch(()=>{}); return false;}
+      parts.push(value);
+    }
+  } finally {reader.releaseLock();}
+  if (!size || await checkBuild(transport)!==row.build) return false;
+  const bytes=new Uint8Array(size);
+  let offset=0;
+  for (const part of parts) {bytes.set(part,offset); offset+=part.length;}
+  const jpeg=bytes[0]===255 && bytes[1]===216 && bytes[2]===255;
+  const webp=String.fromCharCode(...bytes.subarray(0,4))==='RIFF' && String.fromCharCode(...bytes.subarray(8,12))==='WEBP';
+  if (!(path.endsWith('.webp') ? webp : jpeg)) return false;
+  // A unique manifest prevents concurrent writes with the same millisecond from
+  // mixing bytes. Only the batch whose manifest won the guarded upsert can write.
+  const manifest=JSON.stringify({size,token:crypto.randomUUID()});
+  const statements=[putStatement(db,row,path,startedAt,manifest,outgoingHeaders(response),false)];
+  const insert=db.prepare('INSERT OR REPLACE INTO mai_pub_image_v1(epoch,path,part,observed,data) '+
+    'SELECT epoch,path,?,?,? FROM mai_pub_object_v1 WHERE epoch=? AND path=? AND observed=? AND body=?');
+  for (let index=0;index*chunkBytes<size;index++) {
+    const part=bytes.subarray(index*chunkBytes,(index+1)*chunkBytes);
+    let binary='';
+    for (let i=0;i<part.length;i+=8192) binary+=String.fromCharCode(...part.subarray(i,i+8192));
+    statements.push(insert.bind(index,startedAt,btoa(binary),row.epoch,path,startedAt,manifest));
+  }
+  const results=await db.batch(statements);
+  return Number(results[0].meta?.changes)>0;
 }
 
 export async function storePublication(env, build, path, response, startedAt=Date.now(), transport=fetch) {
@@ -206,10 +260,13 @@ export async function storePublication(env, build, path, response, startedAt=Dat
     if (!current(row,build) || startedAt<row.epoch) return false;
     if (spec.detail && (!((await allowedDetails(db,row,transport))?.has(spec.detail)) ||
         /(?:^|[\s,])noindex\b/i.test(response.headers.get('X-Mai-Page-Robots')||''))) return false;
-    const body=await boundedText(response);
+    if (spec.kind==='visitor-media') return await storeImage(db,row,path,response,startedAt,transport);
+    const body=spec.kind==='browser' && !response.body && Number(response.headers.get('Content-Length'))===0 ? '' : await boundedText(response);
     if (body===null) return false;
     if (spec.kind==='page' || spec.kind==='rsc') {
-      if (releaseBuild(body)!==build) return false;
+      const model=releaseModel(body);
+      if (model?.__artifactCompatibility.deploymentVersion.toLowerCase()!==build ||
+          spec.visitor && model.__route!=='route:'+spec.visitor) return false;
     } else {
       if (path==='/sitemap.xml' && !urlsInSitemap(body)) return false;
       if (await checkBuild(transport)!==build) return false;
@@ -270,13 +327,47 @@ export async function publicationWithdrawn(env, build, path) {
   catch {return true;}
 }
 
-export async function readPublication(env, build, path) {
+export async function readPublication(env, build, path, request) {
   try {
     const row=await lookup(env,build,path,true);
     if (!row || row.unlisted || row.removed || row.body===null) return null;
     const headers=new Headers(JSON.parse(row.headers));
     headers.set('X-Mai-Verified-At',String(row.observed));
     headers.set('X-Mai-Build',build);
-    return new Response(row.body,{headers});
+    if (publishedKind(path)==='visitor-media') return await readImage(binding(env),build,path,row,headers,request);
+    return new Response(request?.method==='HEAD' ? null : row.body,{headers});
   } catch {return null;}
+}
+
+async function readImage(db,build,path,row,headers,request) {
+  const {size}=JSON.parse(row.body);
+  if (!Number.isSafeInteger(size) || size<=0 || size>maxImage) return null;
+  headers.set('Accept-Ranges','bytes');
+  const range=request && !request.headers.has('If-Range') && request.headers.get('Range');
+  const span=byteRange(range,size);
+  if (!span) {
+    headers.set('Content-Range','bytes */'+size);
+    return new Response(null,{status:416,headers});
+  }
+  const [start,end]=span, length=end-start+1;
+  if (range) headers.set('Content-Range','bytes '+start+'-'+end+'/'+size);
+  headers.set('Content-Length',String(length));
+  const init={status:range?206:200,headers};
+  if (request?.method==='HEAD') return new Response(null,init);
+  const first=Math.floor(start/chunkBytes), last=Math.floor(end/chunkBytes);
+  const {results}=await db.prepare(
+    'SELECT i.part,i.data FROM mai_pub_state_v1 s JOIN mai_pub_object_v1 o ON o.epoch=s.epoch '+
+    'JOIN mai_pub_image_v1 i ON i.epoch=o.epoch AND i.path=o.path AND i.observed=o.observed '+
+    'WHERE s.id=1 AND s.build=? AND s.checked>? AND o.path=? AND o.body=? AND i.part BETWEEN ? AND ? ORDER BY i.part'
+  ).bind(build,Date.now()-freshness,path,row.body,first,last).all();
+  if (results.length!==last-first+1) return null;
+  const output=new Uint8Array(length);
+  for (const {part,data} of results) {
+    const binary=atob(data), partStart=part*chunkBytes;
+    if (binary.length!==Math.min(chunkBytes,size-partStart)) return null;
+    for (let i=Math.max(start,partStart);i<Math.min(end+1,partStart+binary.length);i++) {
+      output[i-start]=binary.charCodeAt(i-partStart);
+    }
+  }
+  return new Response(output,init);
 }

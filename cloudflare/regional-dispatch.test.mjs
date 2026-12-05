@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 import { DatabaseSync } from 'node:sqlite';
+import { visitorPages, visitorMedia } from '../lib/public-program-path.mjs';
 import { release, pack } from './test-fixtures/publication.mjs';
 
 const fixture = 'data:text/javascript,' + encodeURIComponent('export const programRelease = '+JSON.stringify(release));
@@ -22,6 +23,7 @@ function d1(){
   const builder=(query,args=[])=>({
     bind:(...args)=>builder(query,args), first:()=>sql.prepare(query).get(...args)??null,
     run:()=>({meta:{changes:sql.prepare(query).run(...args).changes}}),
+    all:()=>({results:sql.prepare(query).all(...args)}),
   });
   return {prepare:builder, batch:stmts=>Promise.resolve(stmts.map(s=>s.run())),sql};
 }
@@ -165,4 +167,51 @@ test('a newly verified release cannot resurrect old or non-sitemap details; curr
  assert.equal(second.headers.get('X-Mai-Build'),build);
  assert.equal(await (await get(args)).text(),wire);
  assert.equal((await get('/concerts/fixture-public')).status,404,'detail excluded from new sitemap stays unavailable');
+});
+
+test('the current and following releases can warm unbundled visitor HTML, Flight, client code and exact media',async t=>{
+ for(const build of [release.buildId,'6fd790e1-ad88-4f36-91bc-b64de5109767']) await t.test(build,async t=>{
+  const wire=path=>'0:'+JSON.stringify({__route:'route:'+path,__artifactCompatibility:{deploymentVersion:build}});
+  const html=path=>'<script>self.__VINEXT_RSC_CHUNKS__.push('+JSON.stringify(wire(path))+')</script>';
+  const js='/assets/contact-client-abc12345.js', empty='/assets/performance-review-publication-abc12345.js';
+  const {get,calls}=await setup(t,false,async url=>{
+    const path=url.pathname.slice(publicPrefix.length);
+    if(visitorPages.includes(path)) return new Response(html(path),approved('text/html'));
+    if(path.endsWith('.rsc') && visitorPages.includes(path.slice(0,-4))) return new Response(wire(path.slice(0,-4)),approved('text/x-component'));
+    if(path===js || path===empty) return new Response(path===empty ? null : 'export default 7',approved('text/javascript'));
+    if(visitorMedia.includes(path)){
+      const webp=path.endsWith('.webp');
+      const bytes=webp ? new TextEncoder().encode('RIFF1234WEBPhello') : new Uint8Array([255,216,255,1,2,3]);
+      return new Response(bytes,approved(webp ? 'image/webp' : 'image/jpeg'));
+    }
+  },build);
+  const opts={headers:{'X-Mai-Expected-Build':build,'X-Mai-Refresh':'1'}};
+  assert.equal(visitorPages.length,17);
+  for(const path of [...visitorPages.flatMap(p=>[p,p+'.rsc']),...visitorMedia,js,empty]){
+    const warm=await get(path,opts);
+    assert.equal(warm.status,200,path);
+    assert.equal(warm.headers.get('X-Mai-Refresh'),'stored',path);
+    await warm.arrayBuffer();
+  }
+  const before=calls.length;
+  for(const path of visitorPages) {
+    const res=await get(path+'?subject=music');
+    assert.equal(await res.text(),html(path));
+    assert.equal((await get(path+'?_rsc=1')).headers.get('Content-Type'),'text/x-component');
+    const head=await get(path,{method:'HEAD'});
+    assert.equal(head.headers.get('X-Mai-Build'),build);
+    assert.equal(head.body,null);
+  }
+  const poster='/fan-club/bank-transfer.jpg';
+  const img=await get('/_vinext/image?url='+encodeURIComponent(poster)+'&w=1600&q=75');
+  assert.equal(img.headers.get('Content-Type'),'image/jpeg');
+  assert.equal((await get(poster,{headers:{Range:'bytes=2-3'}})).status,206);
+  assert.equal(await (await get(js)).text(),'export default 7');
+  assert.equal(await (await get(empty)).text(),'');
+  assert.equal(before,calls.length,'no origin request for warmed visitor routes and dependencies');
+  const join=await get('/fan-club/join?lang=zh-Hant');
+  assert.match(await join.text(),/<form/);
+  const alias=await get('/de/fan-club',{},'https://maiviolin.com');
+  assert.equal(alias.status,302);assert.equal(alias.headers.get('Location'),'/fan-club');
+ });
 });

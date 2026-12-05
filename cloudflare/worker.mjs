@@ -125,10 +125,10 @@ export async function handle(request, env, upstream = fetch) {
     path = original;
   }
   if (!path.endsWith(".rsc") && (url.searchParams.has("_rsc") || request.headers.get("RSC") === "1")
-      && (publicPage.test(path) || publishedKind(path) === "page")) {
+      && (publicPage.test(path) || publishedKind(path,false) === "page")) {
     path = path === "/" ? "/.rsc" : path + ".rsc";
   }
-  const kind = publishedKind(path);
+  const kind = publishedKind(path,false);
   let originPath;
   const headers = new Headers();
   if (kind) {
