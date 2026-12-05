@@ -42,6 +42,7 @@ VISITOR_MEDIA = {
     **{f"/images/archive/gallery/{index:02}.jpg": "image/jpeg" for index in range(1, 10)},
     **{f"/images/video/{video}.jpg": "image/jpeg" for video in (
         "7288-1fVvvk", "SH9SAgHBpoc", "Kyis65UIrtU", "8ZVxCM4zEm8", "42iaoT8z680",
+        "FJkUlSGY0jE", "sBaBhDqnSzw", "12uJb-MCzEE", "Nio4LNXfThI", "o8iFSi8_9oE",
     )},
     "/images/mai-suzuki-profile-2024-1200.webp": "image/webp",
     "/images/teaching-yukiko-shibuya.jpg": "image/jpeg",
@@ -170,7 +171,7 @@ def discovery(build):
     if mime not in {"text/xml", "application/xml"}:
         raise RuntimeError("Expected XML for the official sitemap")
     paths = sitemap_paths(xml)
-    digest = sha256("\n".join(sorted(paths | ISSUED_NEWSLETTERS.keys())).encode()).hexdigest()
+    digest = sha256("\n".join(sorted(paths | VISITOR_MEDIA.keys() | ISSUED_NEWSLETTERS.keys())).encode()).hexdigest()
     return paths, digest
 
 
