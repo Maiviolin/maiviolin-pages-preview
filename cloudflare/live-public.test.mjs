@@ -33,7 +33,7 @@ test("design, images, documents and accepted optimizer paths are read from the o
     ["/fan-club/guide.pdf","application/pdf"],["/audio/archive/concert.m4a","audio/mp4"],
     ["/_vinext/image?url=%2Fimages%2Fportrait.jpg&w=640&q=75","image/webp"]]) {
     const r=await livePublic(make(path),async (url,options)=>{
-      const mirrored=["page","visitor-media"].includes(publishedKind(path));
+      const mirrored=["page","rsc","visitor-media"].includes(publishedKind(path));
       assert.equal(url,fixedOrigin+(mirrored ? publishedPrefix : "")+path);
       assert.equal(options.redirect,"manual");
       return new Response("current",{headers:{"X-Mai-Publication":"live-v1","Content-Type":type,"Cache-Control":"public, max-age=31536000","Set-Cookie":"sensitive"}});
@@ -48,6 +48,7 @@ test("design, images, documents and accepted optimizer paths are read from the o
 test("never fetch private paths or accept unverified publication data and redirects",async () => {
   const never = () => assert.fail("unexpected upstream request");
   for (const path of ["/_regional/participant/admin","/contact/admin","/api/contact","/newsletter-images/admin","/private/photo.jpg",
+    "/_vinext/image?url=%2Faudio%2Farchive%2Fschumann-violin-sonata-1.m4a&w=500&q=75",
     "/_vinext/image?url=https%3A%2F%2Fother.example%2Fprivate&w=600&q=80","/_vinext/image?url=%2Fimages%2F..%2Fprivate.jpg&w=600"])
     assert.equal(await livePublic(make(path),never),null);
   assert.equal(await livePublic(make("/concerts",{method:"POST"}),never),null);

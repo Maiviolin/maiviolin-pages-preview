@@ -3,6 +3,7 @@ import { programRelease } from './program-release.mjs';
 
 export const compiledBuild = programRelease.buildId;
 export const matchesOriginRendering = programRelease.renderBuildId === compiledBuild;
+export const packedAudioDigest = path => programRelease.mediaDigests?.[path];
 export const knownPublication = path => Object.hasOwn(programRelease.entries, path);
 export const excludedAsset = path => programRelease.denied?.includes(path);
 const baseHeaders = { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
@@ -28,7 +29,18 @@ export async function readCompiled(request, env, path) {
   const start = offset + (gzip ? 0 : from);
   const end = offset + (gzip ? length - 1 : to);
   const address = new URL(programRelease.packs[pack], request.url);
-  const part = await env.ASSETS.fetch(new Request(address, {redirect:'manual'}));
+  // For a media seek, an asset binding may return either the slice or the full pack.
+  // Slice offsets are pack coordinates, independent of the visitor's media URL.
+  const seek = !gzip && range && path.endsWith('.m4a');
+  const part = await env.ASSETS.fetch(new Request(address, {redirect:'manual',
+    headers:seek ? {Range:'bytes='+start+'-'+end} : {}}));
+  if (seek && part.status===206 && !/^text\/html/i.test(part.headers.get('Content-Type') || '')) {
+    const bounds = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(part.headers.get('Content-Range') || '');
+    if (bounds && Number(bounds[1])===start && Number(bounds[2])===end && Number(bounds[3])>end) {
+      const body=await part.arrayBuffer();
+      if (body.byteLength===end-start+1) return new Response(body,{status,headers});
+    }
+  }
   if (part.status === 200 && !/^text\/html/i.test(part.headers.get('Content-Type') || '')) {
     // The asset binding may stream files without Content-Length. Validate the actual bytes.
     const whole = await part.arrayBuffer();

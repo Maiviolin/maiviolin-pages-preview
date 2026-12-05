@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 import { DatabaseSync } from 'node:sqlite';
 import { visitorPages, visitorMedia } from '../lib/public-program-path.mjs';
-import { release, pack } from './test-fixtures/publication.mjs';
+import { release, pack, audio, songPath } from './test-fixtures/publication.mjs';
 
 const fixture = 'data:text/javascript,' + encodeURIComponent('export const programRelease = '+JSON.stringify(release));
 const hooks = registerHooks({resolve(specifier, context, next) {
@@ -174,11 +174,13 @@ test('the current and following releases can warm unbundled visitor HTML, Flight
   const wire=path=>'0:'+JSON.stringify({__route:'route:'+path,__artifactCompatibility:{deploymentVersion:build}});
   const html=path=>'<script>self.__VINEXT_RSC_CHUNKS__.push('+JSON.stringify(wire(path))+')</script>';
   const js='/assets/contact-client-abc12345.js', empty='/assets/performance-review-publication-abc12345.js';
-  const {get,calls}=await setup(t,false,async url=>{
+  const {get,calls,db,assets}=await setup(t,false,async url=>{
     const path=url.pathname.slice(publicPrefix.length);
     if(visitorPages.includes(path)) return new Response(html(path),approved('text/html'));
     if(path.endsWith('.rsc') && visitorPages.includes(path.slice(0,-4))) return new Response(wire(path.slice(0,-4)),approved('text/x-component'));
     if(path===js || path===empty) return new Response(path===empty ? null : 'export default 7',approved('text/javascript'));
+    if(path===songPath) return new Response(audio,approved('audio/mp4'));
+    if(visitorMedia.includes(path) && path.endsWith('.png')) return new Response(new Uint8Array([137,80,78,71,13,10,26,10]),approved('image/png'));
     if(visitorMedia.includes(path)){
       const webp=path.endsWith('.webp');
       const bytes=webp ? new TextEncoder().encode('RIFF1234WEBPhello') : new Uint8Array([255,216,255,1,2,3]);
@@ -186,7 +188,8 @@ test('the current and following releases can warm unbundled visitor HTML, Flight
     }
   },build);
   const opts={headers:{'X-Mai-Expected-Build':build,'X-Mai-Refresh':'1'}};
-  assert.equal(visitorPages.length,17);
+  assert.equal(visitorPages.length,29);
+  assert.equal(visitorMedia.length,28);
   for(const path of [...visitorPages.flatMap(p=>[p,p+'.rsc']),...visitorMedia,js,empty]){
     const warm=await get(path,opts);
     assert.equal(warm.status,200,path);
@@ -194,6 +197,14 @@ test('the current and following releases can warm unbundled visitor HTML, Flight
     await warm.arrayBuffer();
   }
   const before=calls.length;
+  const marker=JSON.parse(db.sql.prepare('SELECT body FROM mai_pub_object_v1 WHERE path=?').get(songPath).body);
+  assert.equal(marker.packed,release.mediaDigests[songPath]);
+  assert.equal(db.sql.prepare('SELECT count(*) AS n FROM mai_pub_audio_v1').get().n,0,'identical checked bytes reuse the pack across builds');
+  const seek=await get(songPath,{headers:{Range:'bytes=5-17'}});
+  assert.equal(seek.status,206);
+  assert.equal(seek.headers.get('X-Mai-Build'),build);
+  assert.match(assets.at(-1)[1],/^bytes=/);
+  assert.deepEqual(Buffer.from(await seek.arrayBuffer()),audio.subarray(5,18));
   for(const path of visitorPages) {
     const res=await get(path+'?subject=music');
     assert.equal(await res.text(),html(path));

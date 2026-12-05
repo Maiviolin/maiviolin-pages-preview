@@ -51,14 +51,20 @@ def read_rsc(text, path):
 # The direct publication endpoint bypasses regional HTML redirects and marks
 # genuine public-origin responses. No cookies or identity data are sent.
 prefix = "https://mai-suzuki-violinist.clair-de-lune-mai-s.chatgpt.site/_regional/published"
-def read_live(path, expected_type):
-    req = Request(prefix+path,headers={"Accept":expected_type,"Cache-Control":"no-cache"})
+def read_live(path, expected_type, byte_range=None):
+    headers = {"Accept":expected_type, "Cache-Control":"no-cache"}
+    if byte_range:
+        start, end, size = byte_range
+        headers["Range"] = f"bytes={start}-{end}"
+    req = Request(prefix+path,headers=headers)
     for attempt in range(3):
         try:
             with urlopen(req,timeout=30) as reply:
                 ctype = reply.headers.get_content_type()
                 valid_type = (ctype in {"application/javascript","text/javascript"}) if expected_type == "text/javascript" else ctype == expected_type
-                if reply.geturl() != prefix+path or reply.status != 200 or reply.headers.get("X-Mai-Publication") != "live-v1" or not valid_type:
+                if byte_range and reply.headers.get("Content-Range") != f"bytes {start}-{end}/{size}":
+                    raise ValueError("Unexpected byte range for "+path)
+                if reply.geturl() != prefix+path or reply.status != (206 if byte_range else 200) or reply.headers.get("X-Mai-Publication") != "live-v1" or not valid_type:
                     raise ValueError("Unverified public body for "+path)
                 return reply.read()
         except HTTPError as error:
@@ -91,9 +97,14 @@ def verify_html(path):
         raise ValueError("Unverified live visitor HTML: "+path)
 def verify_media(path):
     expected = (args.site/"public"/path.lstrip("/")).read_bytes()
-    mime = "image/webp" if path.endswith(".webp") else "image/jpeg"
+    mime = {".webp":"image/webp", ".jpg":"image/jpeg", ".png":"image/png", ".m4a":"audio/mp4"}[Path(path).suffix]
     if read_live(path,mime) != expected:
-        raise ValueError("Official visitor image differs from reviewed bytes: "+path)
+        raise ValueError("Official visitor media differs from reviewed bytes: "+path)
+    if mime == "audio/mp4":
+        if manifest["mediaDigests"].get(path) != hashlib.sha256(expected).hexdigest():
+            raise ValueError("Audio digest mismatch: "+path)
+        if read_live(path,mime,(32,63,len(expected))) != expected[32:64]:
+            raise ValueError("Official audio seek differs from reviewed bytes: "+path)
 def verify_asset(path):
     mime = "text/css" if path.endswith(".css") else "text/javascript"
     expected = (client/path.lstrip("/")).read_bytes()
@@ -101,11 +112,12 @@ def verify_asset(path):
     if actual != expected:
         raise ValueError("Official asset differs from reviewed bytes: "+path)
 with ThreadPoolExecutor(max_workers=5) as pool:
-    list(pool.map(verify_rsc,listings))
-    list(pool.map(verify_html,visitor_pages))
-    list(pool.map(verify_media,visitor_media))
     assets = [p for p in manifest["entries"] if p.startswith("/assets/") and p.endswith((".js",".css"))]
-    list(pool.map(verify_asset,assets))
+    results = [pool.submit(check,path) for check,paths in (
+        (verify_rsc,listings), (verify_html,visitor_pages), (verify_media,visitor_media), (verify_asset,assets)
+    ) for path in paths]
+    for future in results:
+        future.result()
 
 if args.work_dir.exists() or args.output.exists():
     raise ValueError("Choose new output paths or use the previously verified result")
@@ -140,6 +152,8 @@ subprocess.run(pack,check=True)
 output = read_manifest(staged_out/"program-release.mjs")
 if output["buildId"] != live_id or output["renderBuildId"] != live_id or set(output["entries"])!=set(manifest["entries"]):
     raise ValueError("Resealed manifest has unexpected identity or route set")
+if output["mediaDigests"] != manifest["mediaDigests"]:
+    raise ValueError("Resealed audio digest differs from live verified audio")
 for path, entry in output["entries"].items():
     if path in docs or path == "/index.rsc":
         continue
@@ -155,5 +169,5 @@ staged_out.rename(args.output)
 work_stage.cleanup()
 pack_stage.cleanup()
 print("Verified live build ID on",len(listings),"live RSCs and exact bytes for",len(assets),"official assets.")
-print("Verified",len(visitor_pages),"live visitor canonicals and",len(visitor_media),"visitor images.")
+print("Verified",len(visitor_pages),"live visitor canonicals and",len(visitor_media),"public media files and audio seeking.")
 print("Resealed",len(docs),"documents; all static representations retain exactly the reviewed bytes.")

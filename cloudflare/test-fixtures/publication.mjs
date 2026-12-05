@@ -1,17 +1,18 @@
+import { createHash } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
 
 // A tiny release with a four-language calendar and no production content.
 const build = '2f4cec4b-e481-437b-8af5-477019ef627f';
 export const release = {
   buildId: build, renderBuildId: build, packs:['/mai-pub-000.bin'],
-  types: ['text/html; charset=utf-8','text/x-component; charset=utf-8','text/javascript','image/jpeg','application/xml'],
+  types: ['text/html; charset=utf-8','text/x-component; charset=utf-8','text/javascript','image/jpeg','application/xml','audio/mp4'],
   entries: {}, denied:['/regional-browser/concerts-CoPJMwqk.js'],
 };
 const parts = [];
 let offset = 0;
 function add(path, value, type) {
   const body = Buffer.from(value);
-  const compressed = type === 3 ? 0 : 1;
+  const compressed = [3,5].includes(type) ? 0 : 1;
   const stored = compressed ? gzipSync(body) : body;
   release.entries[path] = [0,offset,stored.length,type,compressed,body.length];
   parts.push(stored);
@@ -32,4 +33,8 @@ for (const prefix of ['', '/en','/zh-hant','/de']) {
 add('/concerts/fixture-public','<html><head></head><body>Fixture public listing</body></html>',0);
 add('/concerts/fixture-picture.jpg',Buffer.from([255,216,...Array.from({length:64},(_,n)=>n),255,217]),3);
 add('/sitemap.xml','<urlset><url><loc>https://maiviolin.com/concerts/fixture-public</loc></url></urlset>',4);
+export const songPath='/audio/archive/schumann-violin-sonata-1.m4a';
+export const audio=Buffer.from('\0\0\0 ftypM4A fixture track, deterministic sample');
+release.mediaDigests={[songPath]:createHash('sha256').update(audio).digest('hex')};
+add(songPath,audio,5);
 export const pack = Buffer.concat(parts);

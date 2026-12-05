@@ -34,7 +34,7 @@ async function warm(env, path, state, request) {
   try {
     source = await fetch(fixedOrigin + publishedPrefix + path, {
       headers:kind === 'rsc' ? {'Accept':'text/x-component',RSC:'1'} : {},
-      redirect:'manual', cache:'no-store', signal:AbortSignal.timeout(12000),
+      redirect:'manual', cache:'no-store', signal:AbortSignal.timeout(path.endsWith('.m4a') ? 45000 : 12000),
     });
   } catch {return error(503);}
   if (source.status !== 200 || source.headers.get('X-Mai-Publication') !== 'live-v1') {
@@ -71,7 +71,7 @@ export async function regionalPublication(request,env,ctx) {
   if (excludedAsset(path)) return error(404);
   if (path === '/_vinext/image') {
     const image = url.searchParams.get('url') || '';
-    if (isPublishedVisitorMedia(image) || knownPublication(image) && /^\/(?:concerts|images)\//.test(image)) path = image;
+    if (isPublishedVisitorMedia(image) && !image.endsWith('.m4a') || knownPublication(image) && /^\/(?:concerts|images)\//.test(image)) path = image;
   }
   const kind = publishedKind(path);
   if (!knownPublication(path) && !storedKind(kind)) return null;

@@ -146,3 +146,35 @@ test('verified visitor images preserve multichunk bytes, ranges, version guards 
   assert.equal(await notePublicationRemoval(env,build1,path,now),true);
   assert.equal(await readPublication(env,build1,path),null);
 });
+
+test('a changed first-party recording streams full playback and multiple Safari ranges; interruption never commits partial media',async t=>{
+ const sqlite=new DatabaseSync(':memory:'), env={MAI_PREVIEW_FORMS:database(sqlite)};
+ let now=1700000000000; t.mock.method(Date,'now',()=>now);
+ const path='/audio/archive/schumann-violin-sonata-1.m4a', probe=async()=>official(doc(build1));
+ await refreshPublication(env,probe);
+ const bytes=new Uint8Array(3*1024*1024+991);
+ bytes.set(new TextEncoder().encode('1234ftypM4A '));
+ for(let i=16;i<bytes.length;i++)bytes[i]=i%251;
+ assert.equal(await storePublication(env,build1,path,official('short','audio/mp4'),now,probe),false);
+ assert.equal(await storePublication(env,build1,path,official(bytes,'image/jpeg'),now,probe),false);
+ assert.equal(await storePublication(env,build1,path,official(bytes,'audio/mp4'),now,probe),true);
+ const read=(range,method='GET')=>readPublication(env,build1,path,new Request(origin+path,{method,headers:range ? {Range:range} : {}}));
+ assert.deepEqual(new Uint8Array(await (await read(null)).arrayBuffer()),bytes);
+ for(const [range,start,end] of [['bytes=0-1',0,2],['bytes=775000-796000',775000,796001],['bytes=-63',bytes.length-63,bytes.length]]){
+   const res=await read(range); assert.equal(res.status,206);
+   assert.equal(res.headers.get('Content-Range'),'bytes '+start+'-'+(end-1)+'/'+bytes.length);
+   assert.deepEqual(new Uint8Array(await res.arrayBuffer()),bytes.slice(start,end));
+ }
+ assert.equal((await read(null,'HEAD')).body,null);
+ assert.equal((await read('bytes='+bytes.length+'-')).status,416);
+ now++; sqlite.exec("CREATE TRIGGER interrupt_write BEFORE INSERT ON mai_pub_audio_v1 WHEN NEW.part=1 BEGIN SELECT RAISE(ABORT, 'interrupted'); END");
+ const edited=new Uint8Array(bytes); edited[20]++;
+ assert.equal(await storePublication(env,build1,path,official(edited,'audio/mp4'),now,probe),false);
+ assert.deepEqual(new Uint8Array(await (await read('bytes=18-22')).arrayBuffer()),bytes.slice(18,23));
+ now++; sqlite.exec('DROP TRIGGER interrupt_write');
+ assert.equal(await storePublication(env,build1,path,official(edited,'audio/mp4'),now,probe),true);
+ assert.deepEqual(new Uint8Array(await (await read('bytes=18-22')).arrayBuffer()),edited.slice(18,23));
+ now++;
+ assert.equal(await notePublicationRemoval(env,build1,path,now),true);
+ assert.equal(await read(null),null);
+});

@@ -1,6 +1,7 @@
 """Pack approved public pages and their rendering assets for a regional release."""
 import argparse
 import gzip
+import hashlib
 import html
 import json
 import re
@@ -23,9 +24,9 @@ docs = args.documents
 out = args.output
 names = ["text/html; charset=utf-8", "text/x-component; charset=utf-8", "application/xml; charset=utf-8",
          "text/javascript; charset=utf-8", "text/css; charset=utf-8", "image/jpeg", "image/webp",
-         "image/png", "image/avif", "application/pdf", "image/svg+xml"]
+         "image/png", "image/avif", "application/pdf", "image/svg+xml", "audio/mp4"]
 content_types = {".html":0, ".rsc":1, ".xml":2, ".js":3, ".css":4,
-                 ".jpg":5, ".jpeg":5, ".webp":6, ".png":7, ".avif":8, ".pdf":9, ".svg":10}
+                 ".jpg":5, ".jpeg":5, ".webp":6, ".png":7, ".avif":8, ".pdf":9, ".svg":10, ".m4a":11}
 if not re.fullmatch(r"[a-f\d]{40}", args.source_commit):
     raise ValueError("Invalid source commit")
 if not re.fullmatch(r"[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}", args.live_build_id):
@@ -93,13 +94,14 @@ for prefix in ["concerts","images"]:
 for path in visitor_media:
     file = public/path.lstrip("/")
     if not file.is_file() or path not in corpus:
-        raise ValueError("Missing referenced visitor image: "+path)
+        raise ValueError("Missing referenced visitor media: "+path)
     groups["media"][path] = file
 favicon = public / "favicon.svg"
 if favicon.is_file() and "/favicon.svg" in corpus:
     groups["media"]["/favicon.svg"] = favicon
 
 entries = {}
+media_digests = {}
 packs = []
 if not (32 <= args.document_pack_kib <= 4096):
     raise ValueError("Document pack size must be between 32 and 4096 KiB")
@@ -115,6 +117,8 @@ for group in ["ja","en","zh-hant","de","xml","browser","media"]:
     for url, file in sorted(groups[group].items()):
         data = file.read_bytes()
         ctype = content_types[file.suffix.lower()]
+        if file.suffix.lower() == ".m4a" and url in visitor_media:
+            media_digests[url] = hashlib.sha256(data).hexdigest()
         is_gzip = int(ctype in (0, 1, 2, 3, 4, 10))
         stored = gzip.compress(data,compresslevel=6,mtime=0) if is_gzip else data
         if len(stored) >= 25_000_000:
@@ -128,7 +132,7 @@ for group in ["ja","en","zh-hant","de","xml","browser","media"]:
     flush()
 entries["/index.rsc"] = entries["/.rsc"]
 release = {"buildId":args.live_build_id,"renderBuildId":build_ids.pop(),"commit":args.source_commit,
-           "packs":packs,"types":names,"entries":entries,"denied":args.deny}
+           "packs":packs,"types":names,"entries":entries,"denied":args.deny,"mediaDigests":media_digests}
 (out/"program-release.mjs").write_text("export const programRelease = "+json.dumps(release,ensure_ascii=False,separators=(",",":"))+";\n")
 print("Groups:",{key:len(value) for key,value in groups.items()})
 print("Pack count:",len(packs),"max size:",max((out/p.lstrip("/")).stat().st_size for p in packs),
