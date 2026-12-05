@@ -1,4 +1,5 @@
 import { fixedOrigin, officialOrigin, publishedKind, publishedPrefix } from '../lib/public-program-path.mjs';
+import { revalidatePhoto } from './image-revalidation.mjs';
 
 const exclude = 'noindex, nofollow, noarchive';
 const previewRobots = 'User-agent: *\nDisallow: /\n';
@@ -144,7 +145,8 @@ export async function handleIndexing(request, next) {
   if (kind==='photo' && response.headers.get('X-Mai-Content')==='issued-newsletter') return setRobots(response,exclude);
   if (official && read && !url.search && [200, 206, 304].includes(response.status)
       && (kind === 'flyer' || kind === 'photo' || imagePath.test(path))) {
-    return mediaIndexing(path, response);
+    const indexed = await mediaIndexing(path, response);
+    return regional ? revalidatePhoto(request, url.pathname, indexed) : indexed;
   }
   if (!official || !read || response.status !== 200 || url.search || request.headers.get('RSC') === '1'
       || !publicPage.test(path) || !/^text\/html\b/i.test(response.headers.get('Content-Type') || '')) {

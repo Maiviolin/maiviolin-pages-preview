@@ -99,3 +99,52 @@ test('on the canonical domain flyers and photos inherit the original search and 
   }
   assert.deepEqual(calls, [flyer, portrait, photo].map(path => fixedOrigin + path));
 });
+
+test('only full public photo reads can reuse the exact bytes approved by this request', async t => {
+  const { handleIndexing } = await import('./indexing.mjs?test=photo-revalidation');
+  t.mock.method(globalThis, 'fetch', async () => new Response(null, {headers:{
+    'Content-Type':'image/jpeg', 'Cache-Control':'no-store', 'X-Robots-Tag':block,
+  }}));
+  const photo = '/images/video/FJkUlSGY0jE.jpg';
+  let body = Uint8Array.of(255, 216, 255, 224);
+  const get = (url, request = {}, status = 200, overrides = {}) =>
+    handleIndexing(new Request(url, request), () => new Response(request.method === 'HEAD' ? null : body, {
+      status, headers:{
+        'Content-Type':'image/jpeg', 'Content-Length':String(body.length),
+        'X-Mai-Content':'published-replica', 'X-Mai-Build':'same-release', ...overrides,
+      },
+    }));
+  const url = officialOrigin + photo;
+  const first = await get(url);
+  const tag = first.headers.get('ETag');
+  assert.match(tag, /^"sha256-[a-f0-9]{64}"$/);
+  assert.deepEqual(new Uint8Array(await first.arrayBuffer()), body);
+  for (const match of [tag, '*', '"other,tag", W/' + tag]) {
+    const same = await get(url, {headers:{'If-None-Match':match}});
+    assert.equal(same.status, 304);
+    assert.equal(same.body, null);
+    assert.equal(same.headers.get('Cache-Control'), 'private, no-cache, must-revalidate');
+    assert.equal(same.headers.get('X-Robots-Tag'), block);
+    assert.equal(same.headers.get('ETag'), tag);
+    assert.equal(same.headers.has('Content-Length'), false);
+  }
+  assert.equal((await get(url, {headers:{'If-None-Match':'"other,*,etag"'}})).status, 200);
+  body = Uint8Array.of(255, 216, 255, 225);
+  const updated = await get(url, {headers:{'If-None-Match':tag}});
+  assert.equal(updated.status, 200);
+  assert.notEqual(updated.headers.get('ETag'), tag);
+  assert.deepEqual(new Uint8Array(await updated.arrayBuffer()), body);
+  for (const status of [403, 404, 410, 503]) {
+    assert.equal((await get(url, {headers:{'If-None-Match':'*'}}, status)).status, status);
+  }
+  for (const [target, options, status, headers] of [
+    [preview + photo], [url + '?download=1'], [url + '/'], [officialOrigin + '/images/video/7288-1fVvvk.jpg'],
+    [url, {method:'HEAD'}], [url, {headers:{Range:'bytes=1-2'}}, 206],
+    [url, {headers:{'If-Range':tag}}], [url, {headers:{Authorization:'test'}}],
+    [url, {}, 200, {'Set-Cookie':'test=1'}], [url, {}, 200, {'Content-Encoding':'gzip'}],
+    [url, {}, 200, {'Content-Type':'text/html'}], [url, {}, 200, {'X-Mai-Content':'saved-preview'}],
+  ]) {
+    const response = await get(target, options, status, headers);
+    assert.equal(response.headers.has('ETag'), false, target);
+  }
+});
