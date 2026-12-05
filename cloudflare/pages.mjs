@@ -1,3 +1,5 @@
+import { withRegionalCalendar } from './calendar-links.mjs';
+import { regionalPublication } from './regional-publication.mjs';
 import { handleIndexing } from './indexing.mjs';
 import { livePublic } from './live-public.mjs';
 import { officialMembership } from './official-membership.mjs';
@@ -66,10 +68,12 @@ async function serveFlyer(request, path) {
   return new Response(null, { status: 502, headers: { 'Cache-Control': 'no-store' } });
 }
 
-async function dispatch(request, env) {
+async function dispatch(request, env, ctx) {
   const url = new URL(request.url);
   const path = url.pathname.replace(/\/$/, '') || '/';
   const read = request.method === 'GET' || request.method === 'HEAD';
+  const publication = await regionalPublication(request,env,ctx);
+  if (publication) return mark(publication);
   if (path === '/maiviolin-regional-host.txt') return new Response(null, { status: 404 });
   const newsletter = await handleNewsletter(request);
   if (newsletter) return newsletter;
@@ -112,6 +116,7 @@ async function dispatch(request, env) {
   if (publishedKind(url.pathname) === 'flyer') return mark(await serveFlyer(request, url.pathname));
   const live = await livePublic(request);
   if (live) return mark(live);
+  if (/^\/assets\/concerts-[\w-]+\.js$/.test(path)) return mark(new Response(null,{status:404}));
   const upstream = new URL(priorDeployment);
   upstream.pathname = url.pathname;
   upstream.search = url.search;
@@ -133,7 +138,7 @@ async function dispatch(request, env) {
 }
 
 export default {
-  fetch(request, env) {
-    return handleIndexing(request, () => dispatch(request, env));
+  fetch(request, env, ctx) {
+    return withRegionalCalendar(request, () => handleIndexing(request, () => dispatch(request, env, ctx)));
   },
 };

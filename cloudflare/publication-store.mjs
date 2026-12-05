@@ -1,0 +1,282 @@
+import { fixedOrigin, officialOrigin, publishedKind, publishedPrefix } from "../lib/public-program-path.mjs";
+
+const minute = 60000;
+const freshness = 60 * minute;
+const maxObject = 1024 * 1024;
+const initialized = new WeakMap();
+const checks = new WeakMap();
+const manifests = new WeakMap();
+const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
+const rootDoc = /^(?:\/(?:en|de|zh-hant))?(?:\/concerts)?$/;
+const detailDoc = /^(?:\/(?:en|de|zh-hant))?\/concerts\/[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const hashAsset = /^\/assets\/[\w$.-]+-[\w-]{7,}(?:\.[a-f0-9]{10})?\.(?:js|css)$/;
+const blank = () => ({build:null, ready:false, checkedAt:0, generation:0});
+const binding = env => env?.MAI_REGIONAL_PUBLICATION || env?.MAI_PREVIEW_FORMS;
+const ddl = [
+  'CREATE TABLE IF NOT EXISTS mai_pub_state_v1 (id INTEGER PRIMARY KEY CHECK(id=1), build TEXT NOT NULL, checked INTEGER NOT NULL, epoch INTEGER NOT NULL)',
+  'CREATE TABLE IF NOT EXISTS mai_pub_object_v1 (epoch INTEGER NOT NULL, path TEXT NOT NULL, observed INTEGER NOT NULL, body TEXT, headers TEXT, PRIMARY KEY(epoch,path)) WITHOUT ROWID',
+];
+
+function schema(db) {
+  let call = initialized.get(db);
+  if (!call) {
+    call = db.batch(ddl.map(sql => db.prepare(sql))).catch(error => {initialized.delete(db); throw error;});
+    initialized.set(db, call);
+  }
+  return call;
+}
+
+async function state(db) {
+  await schema(db);
+  return db.prepare('SELECT build, checked, epoch FROM mai_pub_state_v1 WHERE id=1').first();
+}
+
+function current(row, build, now = Date.now()) {
+  return row && row.build === build && row.checked > now - freshness && row.checked <= now;
+}
+
+function flightBuild(wire) {
+  const root = /^0:(.*)$/m.exec(wire);
+  if (!root) return null;
+  try {
+    const id = JSON.parse(root[1]).__artifactCompatibility?.deploymentVersion;
+    return typeof id === 'string' && uuid.test(id) ? id.toLowerCase() : null;
+  } catch { return null; }
+}
+
+export function releaseBuild(text) {
+  if (typeof text !== 'string' || !text.includes('__artifactCompatibility')) return null;
+  if (!/^\s*</.test(text)) return flightBuild(text);
+  // Read only Vinext's embedded Flight chunks. Visitor-visible prose and
+  // metadata can also contain strings that resemble deployment identifiers.
+  const chunks=[];
+  for (const match of text.matchAll(/self\.__VINEXT_RSC_CHUNKS__\.push\(("(?:\\[\s\S]|[^"\\])*")\)/g)) {
+    try { chunks.push(JSON.parse(match[1])); } catch { return null; }
+  }
+  return flightBuild(chunks.join(''));
+}
+
+async function boundedText(response) {
+  if (!response.body || Number(response.headers.get('Content-Length')) > maxObject) return null;
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder('utf-8', {fatal:true});
+  let size = 0, result = '';
+  try {
+    while (true) {
+      const {done,value} = await reader.read();
+      if (done) return result + decoder.decode();
+      size += value.byteLength;
+      if (size > maxObject) { void reader.cancel().catch(()=>{}); return null; }
+      result += decoder.decode(value,{stream:true});
+    }
+  } finally { reader.releaseLock(); }
+}
+
+function source(path, transport) {
+  return transport(fixedOrigin + publishedPrefix + path, {
+    method:'GET', redirect:'manual', signal:AbortSignal.timeout(12000),
+    headers:{Accept:path.endsWith('.rsc') ? 'text/x-component' : 'application/xml', 'Cache-Control':'no-cache'},
+  });
+}
+
+function valid(response, pattern) {
+  return response && response.status === 200 && response.headers.get('X-Mai-Publication') === 'live-v1' &&
+    pattern.test(response.headers.get('Content-Type')?.split(';')[0].trim() || '');
+}
+
+async function checkBuild(transport) {
+  const response = await source('/concerts.rsc', transport);
+  if (!valid(response,/^text\/x-component$/i)) { void response.body?.cancel().catch(()=>{}); return null; }
+  return releaseBuild(await boundedText(response));
+}
+
+function statusOf(row, compiledBuild) {
+  if (!row) return blank();
+  return {build:row.build, ready:current(row, compiledBuild), checkedAt:row.checked, generation:row.epoch};
+}
+
+export async function publicationStatus(env, compiledBuild=null) {
+  try { return statusOf(await state(binding(env)),compiledBuild); }
+  catch { return blank(); }
+}
+
+export async function refreshPublication(env, transport=fetch, compiledBuild=null) {
+  const db = binding(env);
+  if (!db) return blank();
+  try {
+    const initial = await state(db);
+    if (initial && initial.checked > Date.now()-minute) return statusOf(initial,compiledBuild);
+    let pending = checks.get(db);
+    if (!pending || Date.now()-pending.started >= minute) {
+      const started = Date.now();
+      pending = {started, promise:(async () => {
+        const build = await checkBuild(transport);
+        if (!build) return;
+        // Observation time is assigned before the outbound read. A late result
+        // from an older read must never replace a newer observed release.
+        await db.batch([
+          db.prepare('INSERT INTO mai_pub_state_v1(id,build,checked,epoch) VALUES(1,?,?,?) ON CONFLICT(id) DO UPDATE SET epoch=CASE WHEN build=excluded.build THEN epoch ELSE excluded.epoch END, build=excluded.build, checked=excluded.checked WHERE excluded.checked>checked').bind(build,started,started),
+          db.prepare('DELETE FROM mai_pub_object_v1 WHERE epoch<>(SELECT epoch FROM mai_pub_state_v1 WHERE id=1)'),
+        ]);
+      })().catch(()=>{})};
+      checks.set(db,pending);
+    }
+    await pending.promise;
+    return statusOf(await state(db),compiledBuild);
+  } catch { return blank(); }
+}
+
+function classify(path) {
+  if (typeof path !== 'string' || path.length>256 || /[?#%]/.test(path)) return null;
+  const kind = publishedKind(path);
+  if (kind === 'xml') return {kind, pattern:/^(?:text\/xml|application\/(?:xml|rss\+xml|atom\+xml))$/i};
+  if (kind === 'browser' && hashAsset.test(path) && !/admin|backup|connection-check|stage-test/i.test(path))
+    return {kind, pattern:path.endsWith('.js')?/^(?:application|text)\/(?:x-)?javascript$/i:/^text\/css$/i};
+  if (kind !== 'page' && kind !== 'rsc') return null;
+  const page = path === '/index.rsc' || path==='/.rsc' || path==='/' ? '' : path.replace(/\.rsc$/,'');
+  if (!rootDoc.test(page) && !detailDoc.test(page)) return null;
+  return {kind, detail:detailDoc.test(page) ? page:null, pattern:kind==='page'?/^text\/html$/i:/^text\/x-component$/i};
+}
+
+function urlsInSitemap(xml) {
+  if (typeof xml !== 'string' || !/<urlset\b/.test(xml) || !/<\/urlset>\s*$/.test(xml)) return null;
+  const paths = new Set();
+  for (const [,raw] of xml.matchAll(/<loc>([^<]+)<\/loc>/g)) {
+    let url;
+    try {url=new URL(raw);} catch {return null;}
+    if (url.origin!==officialOrigin || url.search || url.hash || url.username || url.password) return null;
+    paths.add(url.pathname);
+  }
+  return paths.has('/') && paths.has('/concerts') ? paths : null;
+}
+
+async function allowedDetails(db,row,transport) {
+  let cache=manifests.get(db);
+  if (!cache || cache.epoch!==row.epoch || cache.expires <= Date.now()) {
+    const promise=(async () => {
+      const saved=await db.prepare("SELECT observed,body FROM mai_pub_object_v1 WHERE epoch=? AND path='/sitemap.xml'").bind(row.epoch).first();
+      if (saved?.body && saved.observed>Date.now()-minute) return urlsInSitemap(saved.body);
+      const start=Date.now();
+      const res=await source('/sitemap.xml',transport);
+      if (!valid(res,classify('/sitemap.xml').pattern)) {void res.body?.cancel().catch(()=>{}); return null;}
+      const xml=await boundedText(res);
+      const urls=urlsInSitemap(xml);
+      if (!urls || await checkBuild(transport)!==row.build) return null;
+      const ok=await put(db,row,'/sitemap.xml',start,xml,outgoingHeaders(res));
+      return ok ? urls : null;
+    })().catch(()=>null);
+    cache={epoch:row.epoch, expires:Date.now()+minute, promise};
+    manifests.set(db,cache);
+  }
+  return cache.promise;
+}
+
+function outgoingHeaders(sourceResponse) {
+  const headers={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','X-Mai-Content':'published-replica'};
+  for(const name of ['Content-Type','Content-Language','Content-Security-Policy','Referrer-Policy','X-Frame-Options','X-Mai-Page-Robots','X-Robots-Tag']) {
+    const value=sourceResponse.headers.get(name);
+    if(value) headers[name]=value;
+  }
+  return JSON.stringify(headers);
+}
+
+function otherRepresentation(path) {
+  if (path === '/' || path === '/index.rsc') return '/.rsc';
+  if (path === '/.rsc') return '/';
+  if (path.endsWith('.rsc')) return path.slice(0,-4);
+  if (publishedKind(path) === 'page') return path+'.rsc';
+  return path;
+}
+
+async function put(db,row,path,start,body,headers,existingOnly=false) {
+  if (!Number.isSafeInteger(start) || start> Date.now()) return false;
+  const reply=await db.prepare(
+    'INSERT INTO mai_pub_object_v1(epoch,path,observed,body,headers) SELECT epoch,?,?,?,? FROM mai_pub_state_v1 WHERE id=1 AND epoch=? AND build=? AND checked>? AND epoch<=? '+
+    'AND (?=0 OR EXISTS (SELECT 1 FROM mai_pub_object_v1 WHERE epoch=? AND path IN (?,?))) '+
+    'ON CONFLICT(epoch,path) DO UPDATE SET observed=excluded.observed,body=excluded.body,headers=excluded.headers WHERE excluded.observed>observed OR (excluded.observed=observed AND excluded.body IS NULL)'
+  ).bind(path,start,body,headers,row.epoch,row.build,Date.now()-freshness,start,existingOnly?1:0,row.epoch,path,otherRepresentation(path)).run();
+  return Number(reply.meta?.changes)>0;
+}
+
+export async function storePublication(env, build, path, response, startedAt=Date.now(), transport=fetch) {
+  try {
+    const spec=classify(path), db=binding(env);
+    if (!spec || !valid(response,spec.pattern)) return false;
+    const row=await state(db);
+    if (!current(row,build) || startedAt<row.epoch) return false;
+    if (spec.detail && (!((await allowedDetails(db,row,transport))?.has(spec.detail)) ||
+        /(?:^|[\s,])noindex\b/i.test(response.headers.get('X-Mai-Page-Robots')||''))) return false;
+    const body=await boundedText(response);
+    if (body===null) return false;
+    if (spec.kind==='page' || spec.kind==='rsc') {
+      if (releaseBuild(body)!==build) return false;
+    } else {
+      if (path==='/sitemap.xml' && !urlsInSitemap(body)) return false;
+      if (await checkBuild(transport)!==build) return false;
+    }
+    return await put(db,row,path,startedAt,body,outgoingHeaders(response));
+  } catch {return false;}
+  finally {
+    // The caller retains the other branch of a cloned fetch. Releasing this one
+    // also lets the caller cancel a rejected response without waiting on its tee.
+    if (response?.body && !response.body.locked) void response.body.cancel().catch(()=>{});
+  }
+}
+
+export async function notePublicationRemoval(env, build, path, startedAt=Date.now(), knownBundled=false) {
+  try {
+    if (!classify(path)) return false;
+    const db=binding(env), row=await state(db);
+    if (!current(row,build)) return false;
+    return await put(db,row,path,startedAt,null,null,!knownBundled);
+  } catch {return false;}
+}
+
+async function lookup(env,build,path,includeBody) {
+  if (!uuid.test(build || '') || !classify(path)) return null;
+  const db=binding(env);
+  await schema(db);
+  const detail=classify(path).detail;
+  // A removed sitemap entry applies to both HTML and RSC, even if an old
+  // representation still has a positive row in the current generation.
+  return db.prepare(
+    (includeBody ? "SELECT o.body, o.headers, o.observed, " : "SELECT ") +
+    "(o.observed IS NOT NULL AND o.body IS NULL OR sib.observed IS NOT NULL AND sib.body IS NULL AND sib.observed>=COALESCE(o.observed,0)) AS removed, (?<>'' AND sm.observed IS NOT NULL AND instr(COALESCE(sm.body,''),?)=0) AS unlisted "+
+    "FROM mai_pub_state_v1 st LEFT JOIN mai_pub_object_v1 o ON st.epoch=o.epoch AND o.path=? "+
+    "LEFT JOIN mai_pub_object_v1 sib ON st.epoch=sib.epoch AND sib.path=? "+
+    "LEFT JOIN mai_pub_object_v1 sm ON st.epoch=sm.epoch AND sm.path='/sitemap.xml' "+
+    "WHERE st.id=1 AND st.build=? AND st.checked>?"
+  ).bind(detail||'', detail ? '<loc>'+officialOrigin+detail+'</loc>' : '',path,otherRepresentation(path),build,Date.now()-freshness).first();
+}
+
+// An unknown sitemap is distinct from confirmation that a detail was removed.
+// A caller may wait for discovery on unknown and send 404 only for an exclusion.
+export async function approvedPublicationDetail(env,build,path) {
+  const detail = classify(path)?.detail;
+  if (!detail || !uuid.test(build || '')) return null;
+  try {
+    const db = binding(env);
+    await schema(db);
+    const result = await db.prepare(
+      "SELECT instr(sm.body,?)>0 AS eligible FROM mai_pub_state_v1 st JOIN mai_pub_object_v1 sm ON st.epoch=sm.epoch "+
+      "WHERE st.id=1 AND st.build=? AND st.checked>? AND sm.path='/sitemap.xml' AND sm.body IS NOT NULL"
+    ).bind('<loc>'+officialOrigin+detail+'</loc>',build,Date.now()-freshness).first();
+    return result ? !!result.eligible : null;
+  } catch {return null;}
+}
+
+export async function publicationWithdrawn(env, build, path) {
+  try {const row=await lookup(env,build,path,false);return !row || !!row.unlisted || !!row.removed;}
+  catch {return true;}
+}
+
+export async function readPublication(env, build, path) {
+  try {
+    const row=await lookup(env,build,path,true);
+    if (!row || row.unlisted || row.removed || row.body===null) return null;
+    const headers=new Headers(JSON.parse(row.headers));
+    headers.set('X-Mai-Verified-At',String(row.observed));
+    headers.set('X-Mai-Build',build);
+    return new Response(row.body,{headers});
+  } catch {return null;}
+}

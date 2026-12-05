@@ -113,30 +113,32 @@ export async function handleIndexing(request, next) {
         ...(official ? {} : { 'X-Robots-Tag': exclude }) },
     });
   }
-  if (official && read && url.pathname === '/sitemap.xml') {
-    try {
-      const { xml } = await sitemap();
-      return new Response(request.method === 'HEAD' ? null : xml, {
-        headers: { 'Content-Type': 'application/xml; charset=utf-8', 'Cache-Control': 'public, max-age=300' },
-      });
-    } catch {
-      return new Response(null, { status: 503, headers: { 'Cache-Control': 'no-store', 'Retry-After': '30' } });
-    }
-  }
-  if (official && read && url.pathname === '/news-feed.xml') {
-    try {
-      const feed = await readPublicationXML('/news-feed.xml');
-      const headers = { 'Content-Type': feed.headers.get('Content-Type'), 'Cache-Control': 'no-cache' };
-      if (request.method === 'HEAD') {
-        if (feed.body) await feed.body.cancel();
-        return new Response(null, { headers });
-      }
-      return new Response(feed.body, { headers });
-    } catch {
-      return new Response(null, { status: 503, headers: { 'Cache-Control': 'no-store', 'Retry-After': '30' } });
-    }
-  }
   const response = await next();
+  const regional = ['regional-publication','published-replica'].includes(response.headers.get('X-Mai-Content'));
+  if (official && read && (url.pathname === '/sitemap.xml' || url.pathname === '/news-feed.xml')) {
+    if (response.status === 200 && /^(?:text\/xml|application\/(?:xml|rss\+xml|atom\+xml))\b/i.test(response.headers.get('Content-Type') || '') &&
+        (regional || response.headers.get('X-Mai-Content') === 'published-live')) {
+      return setRobots(response,null);
+    }
+    if (response.status !== 200) return setRobots(response,exclude);
+    // A static host can return an HTML page with status 200 for a missing XML
+    // file. Recover an authenticated public XML response before indexing it.
+    await response.body?.cancel();
+    try {
+      if (url.pathname === '/sitemap.xml') {
+        const { xml } = await sitemap();
+        return new Response(request.method === 'HEAD' ? null : xml, {
+          headers:{'Content-Type':'application/xml; charset=utf-8','Cache-Control':'public, max-age=300'},
+        });
+      }
+      const feed = await readPublicationXML('/news-feed.xml');
+      const headers = {'Content-Type':feed.headers.get('Content-Type'),'Cache-Control':'no-cache'};
+      if (request.method === 'HEAD') await feed.body?.cancel();
+      return new Response(request.method === 'HEAD' ? null : feed.body,{headers});
+    } catch {
+      return new Response(null,{status:503,headers:{'Cache-Control':'no-store','Retry-After':'30'}});
+    }
+  }
   const path = url.pathname.replace(/\/$/, '') || '/';
   const kind = publishedKind(path);
   if (official && read && !url.search && [200, 206, 304].includes(response.status)
@@ -146,6 +148,10 @@ export async function handleIndexing(request, next) {
   if (!official || !read || response.status !== 200 || url.search || request.headers.get('RSC') === '1'
       || !publicPage.test(path) || !/^text\/html\b/i.test(response.headers.get('Content-Type') || '')) {
     return setRobots(response, exclude);
+  }
+  if (regional && publishedKind(path) === 'page') {
+    // Every regional detail is admitted only through the official public sitemap.
+    return setRobots(response,response.headers.get('X-Mai-Page-Robots'));
   }
   const upstreamRobots = response.headers.get('X-Robots-Tag');
   if (upstreamRobots && upstreamRobots !== exclude) return response;

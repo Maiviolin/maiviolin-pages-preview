@@ -1,6 +1,7 @@
 """Build the regional trial from published visitor pages and their public assets."""
 
 import argparse
+import json
 from concurrent.futures import ThreadPoolExecutor
 from hashlib import sha256
 from pathlib import Path
@@ -123,15 +124,37 @@ def main():
     print(f"Prepared {len(specs) // 2} public pages in four languages and {len(done)} linked assets.")
 
 
+def copy_publication(directory, destination):
+    expected = (HERE / "program-release.mjs").read_text(encoding="utf-8")
+    source_manifest = directory / "program-release.mjs"
+    if not source_manifest.is_file() or source_manifest.read_text(encoding="utf-8") != expected:
+        raise ValueError("The publication directory must contain the matching generated program-release.mjs")
+    manifest = json.loads(expected.removeprefix("export const programRelease = ").strip().removesuffix(";"))
+    packs = []
+    for path in manifest["packs"]:
+        if not re.fullmatch(r"/mai-pub-[0-9]+\.bin", path):
+            raise ValueError("Unexpected public pack name")
+        source = directory / path.lstrip("/")
+        packs.append(source.stat().st_size)
+        copyfile(source, destination / source.name)
+    for pack, offset, length, *_ in manifest["entries"].values():
+        if pack < 0 or pack >= len(packs) or offset < 0 or length <= 0 or offset + length > packs[pack]:
+            raise ValueError("Invalid published representation size")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--pages", action="store_true", help="Bundle the regional Pages receiver and public read routing.")
-    pages = parser.parse_args().pages
+    parser.add_argument("--publication-dir", type=Path, default=HERE/"release-packs",
+                        help="Directory built by release-tools/pack-public-program.py")
+    args = parser.parse_args()
+    pages = args.pages
     destination = HERE / "generated-pages" if pages else OUT
     with TemporaryDirectory(prefix=".regional-build-", dir=HERE) as stage:
         OUT = Path(stage) / "new"
         if pages:
             OUT.mkdir()
+            copy_publication(args.publication_dir, OUT)
             # Route every request through the receiver, including read-only pages and media.
             (OUT / "_routes.json").write_text('{"version":1,"include":["/*"],"exclude":[]}\n', encoding="utf-8")
             # A top-level 404 prevents Pages from serving the home page for missing assets.

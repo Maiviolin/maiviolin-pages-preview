@@ -1,0 +1,35 @@
+import { gzipSync } from 'node:zlib';
+
+// A tiny release with a four-language calendar and no production content.
+const build = '2f4cec4b-e481-437b-8af5-477019ef627f';
+export const release = {
+  buildId: build, renderBuildId: build, packs:['/mai-pub-000.bin'],
+  types: ['text/html; charset=utf-8','text/x-component; charset=utf-8','text/javascript','image/jpeg','application/xml'],
+  entries: {}, denied:['/regional-browser/concerts-CoPJMwqk.js'],
+};
+const parts = [];
+let offset = 0;
+function add(path, value, type) {
+  const body = Buffer.from(value);
+  const compressed = type === 3 ? 0 : 1;
+  const stored = compressed ? gzipSync(body) : body;
+  release.entries[path] = [0,offset,stored.length,type,compressed,body.length];
+  parts.push(stored);
+  offset += stored.length;
+}
+const script = '/assets/concerts-Abc12345.js';
+const rows = [
+  {slug:'fixture-public',access:'public',venue:{ja:'Public Hall'}},
+  {slug:'fixture-closed',access:'closed',title:{ja:'Closed'},venue:{ja:''},city:{ja:''}},
+  {slug:'archive-fixture-closed',access:'closed',venue:{ja:''}},
+];
+add(script,'export const t = '+JSON.stringify(rows),2);
+for (const prefix of ['', '/en','/zh-hant','/de']) {
+  const page = prefix + '/concerts';
+  add(page, '<html><head><script src="'+script+'"></script></head><body>Public calendar</body></html>',0);
+  add(page+'.rsc','0:'+JSON.stringify({__route:'route:'+page,__artifactCompatibility:{schemaVersion:1,deploymentVersion:build}}),1);
+}
+add('/concerts/fixture-public','<html><head></head><body>Fixture public listing</body></html>',0);
+add('/concerts/fixture-picture.jpg',Buffer.from([255,216,...Array.from({length:64},(_,n)=>n),255,217]),3);
+add('/sitemap.xml','<urlset><url><loc>https://maiviolin.com/concerts/fixture-public</loc></url></urlset>',4);
+export const pack = Buffer.concat(parts);
