@@ -56,3 +56,11 @@ npx wrangler deploy --config cloudflare/wrangler.jsonc --dry-run
 ```
 
 The standalone trial uses a Workers subdomain and declares no custom domain or DNS routes. Responses carry `X-Mai-Preview: cloudflare-regional-v1`. The `X-Mai-Content` header distinguishes current published content from the saved preview.
+
+### Issued newsletter photographs
+
+The regional package includes only the 18 content-addressed image URLs already published in the Vol. 95 mailing. The release builder checks the full image from the marked public Sites endpoint against the SHA-256 in its filename. Normal visitors receive the original MIME type, conditional request validators, cross-origin access and immutable browser cache policy. Email clients or browsers may retain an image they already downloaded.
+
+A per-image check expires after one hour, independently of the website build. Every scheduled heartbeat rechecks the exact issued paths. A marked removal takes effect on the edge as soon as observed and survives a website update. A failed verification cannot extend the deadline. Unavailable or expired information requires a new successful origin check before serving the regional copy.
+
+Future authenticated uploads continue to use the existing uploader and public URLs. To add regional coverage after an issue is sent, confirm that each URL appears in its public issue, add those exact paths to the regional packaging and scheduled check lists, and build and verify a new package. For a clean base pack, run `python3 cloudflare/release-tools/pack-issued-newsletter.py --base-dir BASE --output NEW` after verifying the ordinary site release. The reviewed list is `cloudflare/release-tools/issued-newsletter-paths.txt`. Copy the extended manifest into `cloudflare/program-release.mjs` and build Pages with `--publication-dir NEW`. Confirm a successful full refresh, then test the image by GET, HEAD and a conditional request on the fixed Pages URL. No upload inventory or unsent image list is published.

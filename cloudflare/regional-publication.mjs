@@ -1,5 +1,6 @@
 import { fixedOrigin, isPublishedVisitorMedia, isPublishedVisitorPage, publishedKind, publishedPrefix } from '../lib/public-program-path.mjs';
-import { compiledBuild, matchesOriginRendering, knownPublication, excludedAsset, readCompiled } from './release-reader.mjs';
+import { issuedNewsletter } from './issued-newsletter.mjs';
+import { issuedPhoto, compiledBuild, matchesOriginRendering, knownPublication, excludedAsset, readCompiled } from './release-reader.mjs';
 import { refreshPublication, publicationStatus, readPublication, storePublication, notePublicationRemoval, publicationWithdrawn, approvedPublicationDetail } from './publication-store.mjs';
 
 const statusPath = '/_regional/publication-status';
@@ -80,6 +81,13 @@ export async function regionalPublication(request,env,ctx) {
     if (isPublishedVisitorMedia(image) && !image.endsWith('.m4a') || knownPublication(image) && /^\/(?:concerts|images)\//.test(image)) path = image;
   }
   const kind = publishedKind(path);
+  if (kind==='photo') {
+    if (path!==url.pathname || !issuedPhoto(path)) return null;
+    const verify=previewHost.test(url.hostname) && request.headers.get('X-Mai-Refresh')==='1';
+    let state=await publicationStatus(env,compiledBuild);
+    if (verify && !recent(state)) state=await refreshPublication(env,fetch,compiledBuild);
+    return issuedNewsletter(request,env,path,recent(state)?state.build:null,verify);
+  }
   if (!knownPublication(path) && !storedKind(kind)) return null;
   let state = await publicationStatus(env,compiledBuild);
   if (!recent(state)) state = await refreshPublication(env,fetch,compiledBuild);

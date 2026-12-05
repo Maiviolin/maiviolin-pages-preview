@@ -20,6 +20,7 @@ const hashAsset = /^\/assets\/[\w$.-]+-[\w-]{7,}(?:\.[a-f0-9]{10})?\.(?:js|css)$
 const blank = () => ({build:null, ready:false, checkedAt:0, generation:0});
 const binding = env => env?.MAI_REGIONAL_PUBLICATION || env?.MAI_PREVIEW_FORMS;
 const ddl = [
+  'CREATE TABLE IF NOT EXISTS mai_newsletter_check_v1 (path TEXT PRIMARY KEY, observed INTEGER NOT NULL, visible INTEGER NOT NULL, metadata TEXT) WITHOUT ROWID',
   'CREATE TABLE IF NOT EXISTS mai_pub_state_v1 (id INTEGER PRIMARY KEY CHECK(id=1), build TEXT NOT NULL, checked INTEGER NOT NULL, epoch INTEGER NOT NULL)',
   'CREATE TABLE IF NOT EXISTS mai_pub_audio_v1 (epoch INTEGER NOT NULL, path TEXT NOT NULL, manifest TEXT NOT NULL, part INTEGER NOT NULL, observed INTEGER NOT NULL, data TEXT NOT NULL, PRIMARY KEY(epoch,path,manifest,part)) WITHOUT ROWID',
   'CREATE TABLE IF NOT EXISTS mai_pub_image_v1 (epoch INTEGER NOT NULL, path TEXT NOT NULL, part INTEGER NOT NULL, observed INTEGER NOT NULL, data TEXT NOT NULL, PRIMARY KEY(epoch,path,part)) WITHOUT ROWID',
@@ -455,4 +456,22 @@ function audioStream(db,build,path,manifest,size,start,end) {
     }
     if (next>last) controller.close();
   }});
+}
+
+// Newsletter objects have content-addressed names and an independent publication
+// lifecycle. A change of the website build must not clear their revocations.
+export async function newsletterCheck(env,path) {
+  const db=binding(env);
+  await schema(db);
+  return db.prepare('SELECT observed,visible,metadata FROM mai_newsletter_check_v1 WHERE path=?').bind(path).first();
+}
+
+export async function recordNewsletterCheck(env,path,observed,metadata) {
+  const db=binding(env);
+  await schema(db);
+  await db.prepare('INSERT INTO mai_newsletter_check_v1(path,observed,visible,metadata) VALUES(?,?,?,?) '+
+    'ON CONFLICT(path) DO UPDATE SET observed=excluded.observed,visible=excluded.visible,metadata=excluded.metadata '+
+    'WHERE excluded.observed>observed OR (excluded.observed=observed AND excluded.visible=0)')
+    .bind(path,observed,metadata?1:0,metadata ? JSON.stringify(metadata) : null).run();
+  return newsletterCheck(env,path);
 }

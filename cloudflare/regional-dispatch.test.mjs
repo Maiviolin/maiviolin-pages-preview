@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 import { DatabaseSync } from 'node:sqlite';
 import { visitorPages, visitorMedia } from '../lib/public-program-path.mjs';
-import { release, pack, audio, songPath } from './test-fixtures/publication.mjs';
+import { release, pack, audio, songPath, issuedPath, issuedBytes, issuedMetadata } from './test-fixtures/publication.mjs';
 
 const fixture = 'data:text/javascript,' + encodeURIComponent('export const programRelease = '+JSON.stringify(release));
 const hooks = registerHooks({resolve(specifier, context, next) {
@@ -252,4 +252,67 @@ test('the current and following releases can warm unbundled visitor HTML, Flight
   const alias=await get('/de/fan-club',{},'https://maiviolin.com');
   assert.equal(alias.status,302);assert.equal(alias.headers.get('Location'),'/fan-club');
  });
+});
+
+test('issued images retain canonical email semantics, bounded checking, and cross-release withdrawal', async t=>{
+  let now=1700000000000, mode='valid', available=true;
+  t.mock.method(Date,'now',()=>now);
+  const {get,calls,db}=await setup(t,false,async (url,opts)=>{
+    assert.equal(url.pathname,publicPrefix+issuedPath,'only the explicitly issued public object may be checked');
+    const method=opts?.method || 'GET';
+    if (!available) throw Error('source temporarily unavailable');
+    const headers={'X-Mai-Publication':'live-v1','Content-Type':'image/jpeg','Content-Length':String(issuedBytes.length),
+      ETag:issuedMetadata.etag,'Last-Modified':issuedMetadata.lastModified,'Content-Disposition':'inline'};
+    if (mode==='withdrawn') return new Response(null,{status:410,headers});
+    if (mode==='unmarked') return new Response(null,{status:404});
+    if (mode==='head-blocked' && method==='HEAD') return new Response(null,{status:503,headers});
+    return new Response(method==='HEAD' ? null : mode==='corrupt'?Buffer.alloc(issuedBytes.length):issuedBytes,{headers});
+  });
+  const options={headers:{'X-Mai-Expected-Build':release.buildId,'X-Mai-Refresh':'1'}};
+  mode='corrupt';
+  assert.equal((await get(issuedPath,options)).status,503,'wrong full-file SHA must not acknowledge refresh');
+  assert.equal(db.sql.prepare('SELECT count(*) AS n FROM mai_newsletter_check_v1').get().n,0);
+  mode='valid';
+  const warm=await get(issuedPath,options);
+  assert.equal(warm.headers.get('X-Mai-Refresh'),'verified');assert.equal(warm.headers.get('X-Mai-Build'),release.buildId);
+  assert.deepEqual(Buffer.from(await warm.arrayBuffer()),issuedBytes);
+  const checked=calls.length;available=false;
+  for(const host of [preview,'https://maiviolin.com']) {
+    const head=await get(issuedPath,{method:'HEAD'},host);
+    assert.equal(head.status,200);assert.equal(head.body,null);
+    for(const [name,value] of Object.entries({'content-type':'image/jpeg','content-length':String(issuedBytes.length),
+      'cache-control':'public, max-age=31536000, immutable','etag':issuedMetadata.etag,'last-modified':issuedMetadata.lastModified,
+      'access-control-allow-origin':'*','cross-origin-resource-policy':'cross-origin','x-content-type-options':'nosniff'})) {
+      assert.equal(head.headers.get(name),value,name);
+    }
+    assert.match(head.headers.get('X-Robots-Tag'),/noindex/);
+    for(const method of ['GET','HEAD']) {
+      const conditional=await get(issuedPath,{method,headers:{'If-None-Match':'W/'+issuedMetadata.etag}},host);
+      assert.equal(conditional.status,304);assert.equal(conditional.body,null);
+    }
+    assert.equal((await get(issuedPath,{headers:{'If-Modified-Since':issuedMetadata.lastModified}},host)).status,304);
+    const seek=await get(issuedPath,{headers:{Range:'bytes=3-18','If-Range':issuedMetadata.etag}},host);
+    assert.equal(seek.status,206);assert.equal(seek.headers.get('Content-Range'),'bytes 3-18/'+issuedBytes.length);
+    assert.deepEqual(Buffer.from(await seek.arrayBuffer()),issuedBytes.subarray(3,19));
+    assert.equal((await get(issuedPath,{headers:{Range:'bytes=2000000-'}},host)).status,416);
+    assert.equal((await get(issuedPath,{headers:{Range:'bytes=3-18','If-Range':'"different"'}},host)).status,200);
+  }
+  assert.equal(calls.length,checked,'replay must survive a regional origin outage, including official indexing');
+  now+=3600001;
+  assert.equal((await get(issuedPath)).status,503,'expired per-image attestations cannot authorize stale media');
+  available=true; mode='head-blocked';
+  assert.deepEqual(Buffer.from(await (await get(issuedPath)).arrayBuffer()),issuedBytes);
+  assert.equal(calls.at(-1)[1],'GET','non-authoritative HEAD failures can recover by full hash-checked GET');
+  mode='unmarked'; now++;
+  assert.equal((await get(issuedPath,{...options,method:'HEAD'})).status,503);
+  assert.equal((await get(issuedPath)).status,200,'unmarked failure must not record a removal');
+  mode='withdrawn';now++;
+  const removed=await get(issuedPath,{...options,method:'HEAD'});
+  assert.equal(removed.status,404);assert.equal(removed.headers.get('X-Mai-Refresh'),'withdrawn');
+  assert.equal(removed.headers.get('X-Mai-Build'),release.buildId);
+  const oldCount=calls.length;
+  db.sql.prepare('UPDATE mai_pub_state_v1 SET build=?,epoch=?').run('7b3365f6-2525-4e78-bd03-a53b00294527',now);
+  available=false;
+  assert.equal((await get(issuedPath)).status,404);assert.equal(calls.length,oldCount);
+  assert.equal((await get(issuedPath,options)).status,409,'a stale scheduled job cannot attest a newer build');
 });

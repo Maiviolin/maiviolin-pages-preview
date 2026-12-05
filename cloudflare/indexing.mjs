@@ -141,6 +141,7 @@ export async function handleIndexing(request, next) {
   }
   const path = url.pathname.replace(/\/$/, '') || '/';
   const kind = publishedKind(path);
+  if (kind==='photo' && response.headers.get('X-Mai-Content')==='issued-newsletter') return setRobots(response,exclude);
   if (official && read && !url.search && [200, 206, 304].includes(response.status)
       && (kind === 'flyer' || kind === 'photo' || imagePath.test(path))) {
     return mediaIndexing(path, response);

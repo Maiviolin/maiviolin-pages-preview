@@ -3,6 +3,11 @@ import { programRelease } from './program-release.mjs';
 
 export const compiledBuild = programRelease.buildId;
 export const matchesOriginRendering = programRelease.renderBuildId === compiledBuild;
+export function issuedPhoto(path) {
+  const metadata=programRelease.newsletterPhotos?.[path], member=programRelease.entries[path];
+  if (!metadata || !member || member[4]) return null;
+  return {...metadata,size:member[5],mime:programRelease.types[member[3]]};
+}
 export const packedAudioDigest = path => programRelease.mediaDigests?.[path];
 export const knownPublication = path => Object.hasOwn(programRelease.entries, path);
 export const excludedAsset = path => programRelease.denied?.includes(path);
