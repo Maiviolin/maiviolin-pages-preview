@@ -1,0 +1,50 @@
+name: Refresh regional publication
+
+on:
+  schedule:
+    - cron: '4,14,24,34,44,54 * * * *'
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: refresh-regional-publication
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/refresh-regional-publication.py
+          sparse-checkout-cone-mode: false
+      - name: Check the live publication
+        id: status
+        run: python3 scripts/refresh-regional-publication.py status
+      - name: Look up a completed refresh for this build
+        id: previous
+        if: steps.status.outputs.embedded != 'true'
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: .regional-refresh-complete
+          key: regional-publication-v1-${{ steps.status.outputs.build }}-${{ steps.status.outputs.generation }}-${{ steps.status.outputs.discovery }}
+          lookup-only: true
+      - name: Verify public resources
+        env:
+          MAI_PUBLIC_BUILD: ${{ steps.status.outputs.build }}
+          MAI_GENERATION: ${{ steps.status.outputs.generation }}
+          MAI_PUBLIC_INDEX: ${{ steps.status.outputs.discovery }}
+          MAI_FULL_REFRESH: ${{ steps.status.outputs.embedded != 'true' && steps.previous.outputs.cache-hit != 'true' }}
+        run: python3 scripts/refresh-regional-publication.py warm
+      - name: Record a completed refresh
+        if: steps.status.outputs.embedded != 'true' && steps.previous.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: .regional-refresh-complete
+          key: regional-publication-v1-${{ steps.status.outputs.build }}-${{ steps.status.outputs.generation }}-${{ steps.status.outputs.discovery }}
