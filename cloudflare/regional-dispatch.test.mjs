@@ -189,7 +189,7 @@ test('the current and following releases can warm unbundled visitor HTML, Flight
   },build);
   const opts={headers:{'X-Mai-Expected-Build':build,'X-Mai-Refresh':'1'}};
   assert.equal(visitorPages.length,43);
-  assert.equal(visitorMedia.length,37);
+  assert.equal(visitorMedia.length,42);
   for(const path of [...visitorPages.flatMap(p=>[p,p+'.rsc']),...visitorMedia,js,empty]){
     const warm=await get(path,opts);
     assert.equal(warm.status,200,path);
