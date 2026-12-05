@@ -20,7 +20,10 @@ LOCALES = ("", "/en", "/de", "/zh-hant")
 LANDING = {path for locale in LOCALES for path in (locale or "/", locale + "/concerts")}
 NEWS = {locale + "/news" for locale in LOCALES}
 VISITOR = {prefix + path for prefix in LOCALES
-           for path in ("/biography", "/booking", "/contact", "/privacy", "/music-video", "/story")} | NEWS | {"/fan-club"}
+           for path in ("/biography", "/booking", "/contact", "/privacy", "/music-video", "/story",
+                        "/teaching", "/discography", "/violinist")} | NEWS | {
+    "/fan-club", "/fanclub-contact", "/fanclub-requests",
+}
 RECORDING = "/audio/archive/schumann-violin-sonata-1.m4a"
 VISITOR_MEDIA = {
     "/images/mai-suzuki-portrait.jpg": "image/jpeg",
@@ -39,6 +42,13 @@ VISITOR_MEDIA = {
     **{f"/images/archive/gallery/{index:02}.jpg": "image/jpeg" for index in range(1, 10)},
     **{f"/images/video/{video}.jpg": "image/jpeg" for video in (
         "7288-1fVvvk", "SH9SAgHBpoc", "Kyis65UIrtU", "8ZVxCM4zEm8", "42iaoT8z680",
+    )},
+    "/images/mai-suzuki-profile-2024-1200.webp": "image/webp",
+    "/images/teaching-yukiko-shibuya.jpg": "image/jpeg",
+    "/images/album-les-ailes.jpeg": "image/jpeg",
+    "/images/album-mai-favorite.jpg": "image/jpeg",
+    **{f"/images/archive/recordings/{album}.jpg": "image/jpeg" for album in (
+        "tgs-live", "1894-visions", "kirin-classical-cover", "marteau-caprices", "in-a-different-way",
     )},
     RECORDING: "audio/mp4",
 }
