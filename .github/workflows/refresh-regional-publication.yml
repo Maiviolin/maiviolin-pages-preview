@@ -29,22 +29,21 @@ jobs:
         run: python3 scripts/refresh-regional-publication.py status
       - name: Look up a completed refresh for this build
         id: previous
-        if: steps.status.outputs.embedded != 'true'
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: .regional-refresh-complete
-          key: regional-publication-v1-${{ steps.status.outputs.build }}-${{ steps.status.outputs.generation }}-${{ steps.status.outputs.discovery }}
+          key: regional-publication-v2-${{ steps.status.outputs.build }}-${{ steps.status.outputs.generation }}-${{ steps.status.outputs.discovery }}
           lookup-only: true
       - name: Verify public resources
         env:
           MAI_PUBLIC_BUILD: ${{ steps.status.outputs.build }}
           MAI_GENERATION: ${{ steps.status.outputs.generation }}
           MAI_PUBLIC_INDEX: ${{ steps.status.outputs.discovery }}
-          MAI_FULL_REFRESH: ${{ steps.status.outputs.embedded != 'true' && steps.previous.outputs.cache-hit != 'true' }}
+          MAI_REFRESH_SCOPE: ${{ steps.previous.outputs.cache-hit == 'true' && 'heartbeat' || steps.status.outputs.embedded == 'true' && 'visitors' || 'all' }}
         run: python3 scripts/refresh-regional-publication.py warm
       - name: Record a completed refresh
-        if: steps.status.outputs.embedded != 'true' && steps.previous.outputs.cache-hit != 'true'
+        if: steps.previous.outputs.cache-hit != 'true'
         uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: .regional-refresh-complete
-          key: regional-publication-v1-${{ steps.status.outputs.build }}-${{ steps.status.outputs.generation }}-${{ steps.status.outputs.discovery }}
+          key: regional-publication-v2-${{ steps.status.outputs.build }}-${{ steps.status.outputs.generation }}-${{ steps.status.outputs.discovery }}

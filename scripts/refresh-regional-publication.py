@@ -18,6 +18,15 @@ PREVIEW = "https://maiviolin-region-test.pages.dev"
 STATUS = "/_regional/publication-status"
 LOCALES = ("", "/en", "/de", "/zh-hant")
 LANDING = {path for locale in LOCALES for path in (locale or "/", locale + "/concerts")}
+VISITOR = {prefix + path for prefix in LOCALES
+           for path in ("/biography", "/booking", "/contact", "/privacy")} | {"/fan-club"}
+VISITOR_MEDIA = {
+    "/images/mai-suzuki-portrait.jpg": "image/jpeg",
+    "/images/story-performance-shoichi-yabuta.jpg": "image/jpeg",
+    "/images/fan-club-yukiko-shibuya.jpg": "image/jpeg",
+    "/images/mai-suzuki-profile-2024-720.webp": "image/webp",
+    "/fan-club/bank-transfer.jpg": "image/jpeg",
+}
 DETAIL = re.compile(r"/(?:(?:en|de|zh-hant)/)?concerts/[a-z0-9]+(?:-[a-z0-9]+)*")
 ASSET_NAME = r"[\w$.-]+-[\w-]{7,}(?:\.[a-f0-9]{10})?\.(?:js|css)"
 ASSET_PATH = re.compile(r"/assets/" + ASSET_NAME, re.ASCII)
@@ -32,6 +41,7 @@ CSS_IMPORT = re.compile(
 )
 BUILD = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 MAX_BYTES = 3 * 1024 * 1024
+MAX_MEDIA_BYTES = 6 * 1024 * 1024
 MAX_URLS = 5000
 SITEMAP = "{http://www.sitemaps.org/schemas/sitemap/0.9}"
 
@@ -54,10 +64,12 @@ def read(path, build=None):
                 if build and (reply.headers.get("X-Mai-Build") != build
                               or reply.headers.get("X-Mai-Refresh") not in {"stored", "verified"}):
                     raise RuntimeError(f"{path}: the Worker did not confirm this publication")
-                content = reply.read(MAX_BYTES + 1)
-                if len(content) > MAX_BYTES:
+                limit = MAX_MEDIA_BYTES if path in VISITOR_MEDIA else MAX_BYTES
+                content = reply.read(limit + 1)
+                if len(content) > limit:
                     raise RuntimeError(f"{path}: resource exceeds the preview limit")
-                return content.decode("utf-8"), reply.headers.get_content_type().lower()
+                mime = reply.headers.get_content_type().lower()
+                return (content if path in VISITOR_MEDIA else content.decode("utf-8")), mime
         except HTTPError as error:
             if error.code not in {429, 500, 502, 503, 504} or attempt == 2:
                 raise RuntimeError(f"{path}: HTTP {error.code}") from error
@@ -91,7 +103,7 @@ def sitemap_paths(xml):
         if (url.scheme, url.netloc) != ("https", "maiviolin.com") or url.query or url.fragment:
             raise RuntimeError("Unexpected URL in the official sitemap")
         path = url.path or "/"
-        if path in LANDING or DETAIL.fullmatch(path):
+        if path in LANDING or path in VISITOR or DETAIL.fullmatch(path):
             paths.add(path)
     if not LANDING.issubset(paths) or len(paths) > MAX_URLS:
         raise RuntimeError("Official sitemap has unexpected scope")
@@ -108,13 +120,17 @@ def discovery(build):
 
 
 def assets_in_document(body):
-    return set(DOCUMENT_ASSET.findall(body))
+    return set(DOCUMENT_ASSET.findall(body)) | media_in_text(body)
+
+
+def media_in_text(body):
+    return {path for path in VISITOR_MEDIA if path in body}
 
 
 def imports(path, body):
     if path.endswith(".css"):
-        return {"/assets/" + name for name in CSS_IMPORT.findall(body)}
-    imported = set()
+        return {"/assets/" + name for name in CSS_IMPORT.findall(body)} | media_in_text(body)
+    imported = media_in_text(body)
     for match in JS_IMPORT.finditer(body):
         # The Vinext browser entry also holds a lazy registry for every page.
         # Currently rendered components have explicit modulepreloads in HTML.
@@ -128,6 +144,13 @@ def imports(path, body):
 
 def refresh(path, build):
     body, mime = read(path, build)
+    if path in VISITOR_MEDIA:
+        if mime != VISITOR_MEDIA[path] or not (
+            (mime == "image/jpeg" and body.startswith(b"\xff\xd8\xff")) or
+            (mime == "image/webp" and body[:4] == b"RIFF" and body[8:12] == b"WEBP")
+        ):
+            raise RuntimeError(f"{path}: expected a published {VISITOR_MEDIA[path]} image")
+        return set()
     if path.endswith(".rsc"):
         allowed = {"text/x-component"}
     elif path.endswith(".xml"):
@@ -150,18 +173,25 @@ def route_pairs(pages):
                    (page, "/.rsc" if page == "/" else page + ".rsc")})
 
 
-def warm(build, expected_index, generation, full):
+def warm(build, expected_index, generation, scope):
     pages, index = discovery(build)
     if expected_index != index:
         raise RuntimeError("The official sitemap changed while preparing the refresh")
-    documents = route_pairs(pages if full else LANDING) + ["/news-feed.xml"]
+    targets = LANDING
+    if scope == "visitors":
+        targets = LANDING | (pages & VISITOR)
+    elif scope == "all":
+        targets = pages
+    elif scope != "heartbeat":
+        raise ValueError("Unknown publication refresh scope")
+    documents = route_pairs(targets) + ["/news-feed.xml"]
     with ThreadPoolExecutor(max_workers=4) as pool:
         assets = set()
         for references in pool.map(lambda path: refresh(path, build), documents):
             assets.update(references)
         if not assets:
             raise RuntimeError("Public pages did not reference any browser assets")
-        if full:
+        if scope != "heartbeat":
             seen = set()
             while assets - seen:
                 batch = sorted(assets - seen)
@@ -171,12 +201,15 @@ def warm(build, expected_index, generation, full):
                 for references in pool.map(lambda path: refresh(path, build), batch):
                     assets.update(references)
     final_build, _, final_generation = live_status()
-    if (final_build, final_generation) != (build, generation) or (full and discovery(build)[1] != index):
+    if (final_build, final_generation) != (build, generation) or (scope != "heartbeat" and discovery(build)[1] != index):
         raise RuntimeError("The official publication changed during the refresh")
-    if full:
+    if scope != "heartbeat":
         Path(".regional-refresh-complete").write_text(f"{build}\n{generation}\n{index}\n", encoding="utf-8")
-    print(f"Verified {len(documents) + 1} documents for build {build}" +
-          (f" and {len(assets)} browser resources." if full else "."))
+    summary = f"Verified {len(documents) + 1} documents for build {build}"
+    if scope != "heartbeat":
+        media_count = len(assets & VISITOR_MEDIA.keys())
+        summary += f", {len(assets) - media_count} browser files and {media_count} public images"
+    print(summary + ".")
 
 
 def main():
@@ -190,7 +223,7 @@ def main():
             print(f"build={build}\ngeneration={generation}\nembedded={str(ready).lower()}\ndiscovery={index}", file=output)
     else:
         warm(os.environ["MAI_PUBLIC_BUILD"], os.environ["MAI_PUBLIC_INDEX"], int(os.environ["MAI_GENERATION"]),
-             os.environ["MAI_FULL_REFRESH"].lower() == "true")
+             os.environ["MAI_REFRESH_SCOPE"])
 
 
 if __name__ == "__main__":
