@@ -22,7 +22,9 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-          sparse-checkout: scripts/refresh-regional-publication.py
+          sparse-checkout: |
+            scripts/refresh-regional-publication.py
+            scripts/issued-newsletter-images.txt
           sparse-checkout-cone-mode: false
       - name: Check the live publication
         id: status

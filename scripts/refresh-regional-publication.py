@@ -67,9 +67,27 @@ CSS_IMPORT = re.compile(
 BUILD = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 MAX_BYTES = 3 * 1024 * 1024
 MAX_IMAGE_BYTES = 6 * 1024 * 1024
+MAX_NEWSLETTER_BYTES = 10 * 1024 * 1024
 MAX_AUDIO_BYTES = 20 * 1024 * 1024
 MAX_URLS = 5000
 SITEMAP = "{http://www.sitemaps.org/schemas/sitemap/0.9}"
+
+
+def issued_newsletters():
+    pattern = re.compile(r"/assets/newsletter/[0-9]{4}/(?:0[1-9]|1[0-2])/"
+                         r"[a-z0-9][a-z0-9-]{0,47}-([0-9a-f]{64})\.(jpg|png|webp)")
+    images = {}
+    types = {"jpg": "image/jpeg", "png": "image/png", "webp": "image/webp"}
+    manifest = Path(__file__).with_name("issued-newsletter-images.txt")
+    for path in manifest.read_text(encoding="utf-8").splitlines():
+        match = pattern.fullmatch(path)
+        if not match or path in images:
+            raise ValueError(f"Invalid or duplicate issued newsletter path: {path}")
+        images[path] = match[1], types[match[2]]
+    return images
+
+
+ISSUED_NEWSLETTERS = issued_newsletters()
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -77,11 +95,11 @@ class NoRedirect(HTTPRedirectHandler):
         return None
 
 
-def read(path, build=None):
+def read(path, build=None, method="GET"):
     headers = {"Accept-Encoding": "identity", "User-Agent": "MaiSuzuki-PublicationRefresh/1.0"}
     if build:
         headers.update({"X-Mai-Refresh": "1", "X-Mai-Expected-Build": build})
-    request = Request(PREVIEW + path, headers=headers, method="GET")
+    request = Request(PREVIEW + path, headers=headers, method=method)
     for attempt in range(3):
         try:
             with build_opener(NoRedirect()).open(request, timeout=25) as reply:
@@ -93,12 +111,21 @@ def read(path, build=None):
                 limit = MAX_IMAGE_BYTES if path in VISITOR_MEDIA else MAX_BYTES
                 if path == RECORDING:
                     limit = MAX_AUDIO_BYTES
+                elif path in ISSUED_NEWSLETTERS:
+                    limit = MAX_NEWSLETTER_BYTES
                 content = reply.read(limit + 1)
                 if len(content) > limit:
                     raise RuntimeError(f"{path}: resource exceeds the preview limit")
                 mime = reply.headers.get_content_type().lower()
-                return (content if path in VISITOR_MEDIA else content.decode("utf-8")), mime
+                if path in VISITOR_MEDIA or path in ISSUED_NEWSLETTERS:
+                    return content, mime
+                return content.decode("utf-8"), mime
         except HTTPError as error:
+            if (path in ISSUED_NEWSLETTERS and build and error.code in {404, 410}
+                    and error.headers.get("X-Mai-Refresh") == "withdrawn"
+                    and error.headers.get("X-Mai-Build") == build):
+                error.close()
+                return None, None
             if error.code not in {429, 500, 502, 503, 504} or attempt == 2:
                 raise RuntimeError(f"{path}: HTTP {error.code}") from error
         except (TimeoutError, URLError) as error:
@@ -143,7 +170,7 @@ def discovery(build):
     if mime not in {"text/xml", "application/xml"}:
         raise RuntimeError("Expected XML for the official sitemap")
     paths = sitemap_paths(xml)
-    digest = sha256("\n".join(sorted(paths)).encode()).hexdigest()
+    digest = sha256("\n".join(sorted(paths | ISSUED_NEWSLETTERS.keys())).encode()).hexdigest()
     return paths, digest
 
 
@@ -168,6 +195,17 @@ def imports(path, body):
             continue
         imported.add("/assets/" + match[1])
     return imported
+
+
+def refresh_newsletter(path, build, method):
+    body, mime = read(path, build, method)
+    if body is None:
+        print(f"Official publication withdrew {path}")
+        return False
+    expected_digest, expected_type = ISSUED_NEWSLETTERS[path]
+    if mime != expected_type or (method == "GET" and sha256(body).hexdigest() != expected_digest):
+        raise RuntimeError(f"{path}: issued newsletter image type or digest changed")
+    return True
 
 
 def refresh(path, build):
@@ -218,6 +256,8 @@ def warm(build, expected_index, generation, scope):
         raise ValueError("Unknown publication refresh scope")
     documents = route_pairs(targets) + ["/news-feed.xml"]
     with ThreadPoolExecutor(max_workers=4) as pool:
+        method = "HEAD" if scope == "heartbeat" else "GET"
+        newsletter_count = sum(pool.map(lambda path: refresh_newsletter(path, build, method), ISSUED_NEWSLETTERS))
         assets = set()
         for references in pool.map(lambda path: refresh(path, build), documents):
             assets.update(references)
@@ -245,6 +285,8 @@ def warm(build, expected_index, generation, scope):
         if RECORDING in assets:
             summary += " and 1 audio recording"
     print(summary + ".")
+    print(f"Issued newsletter images confirmed by {method}: {newsletter_count} available, "
+          f"{len(ISSUED_NEWSLETTERS) - newsletter_count} withdrawn.")
 
 
 def main():
