@@ -18,14 +18,29 @@ PREVIEW = "https://maiviolin-region-test.pages.dev"
 STATUS = "/_regional/publication-status"
 LOCALES = ("", "/en", "/de", "/zh-hant")
 LANDING = {path for locale in LOCALES for path in (locale or "/", locale + "/concerts")}
+NEWS = {locale + "/news" for locale in LOCALES}
 VISITOR = {prefix + path for prefix in LOCALES
-           for path in ("/biography", "/booking", "/contact", "/privacy")} | {"/fan-club"}
+           for path in ("/biography", "/booking", "/contact", "/privacy", "/music-video", "/story")} | NEWS | {"/fan-club"}
+RECORDING = "/audio/archive/schumann-violin-sonata-1.m4a"
 VISITOR_MEDIA = {
     "/images/mai-suzuki-portrait.jpg": "image/jpeg",
     "/images/story-performance-shoichi-yabuta.jpg": "image/jpeg",
     "/images/fan-club-yukiko-shibuya.jpg": "image/jpeg",
     "/images/mai-suzuki-profile-2024-720.webp": "image/webp",
     "/fan-club/bank-transfer.jpg": "image/jpeg",
+    "/images/mai-suzuki-outdoor.jpg": "image/jpeg",
+    "/images/story-europe-anna-futter.jpg": "image/jpeg",
+    "/images/mai-suzuki-performing.jpg": "image/jpeg",
+    "/images/story-grand-amati-yukiko-shibuya.jpg": "image/jpeg",
+    "/images/archive/press/shizuoka-2016.jpg": "image/jpeg",
+    "/images/archive/press/yamagata-2016.png": "image/png",
+    "/images/archive/press/slobodna-dalmacija-2015.jpg": "image/jpeg",
+    "/images/archive/press/klassika-2015.png": "image/png",
+    **{f"/images/archive/gallery/{index:02}.jpg": "image/jpeg" for index in range(1, 10)},
+    **{f"/images/video/{video}.jpg": "image/jpeg" for video in (
+        "7288-1fVvvk", "SH9SAgHBpoc", "Kyis65UIrtU", "8ZVxCM4zEm8", "42iaoT8z680",
+    )},
+    RECORDING: "audio/mp4",
 }
 DETAIL = re.compile(r"/(?:(?:en|de|zh-hant)/)?concerts/[a-z0-9]+(?:-[a-z0-9]+)*")
 ASSET_NAME = r"[\w$.-]+-[\w-]{7,}(?:\.[a-f0-9]{10})?\.(?:js|css)"
@@ -41,7 +56,8 @@ CSS_IMPORT = re.compile(
 )
 BUILD = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 MAX_BYTES = 3 * 1024 * 1024
-MAX_MEDIA_BYTES = 6 * 1024 * 1024
+MAX_IMAGE_BYTES = 6 * 1024 * 1024
+MAX_AUDIO_BYTES = 20 * 1024 * 1024
 MAX_URLS = 5000
 SITEMAP = "{http://www.sitemaps.org/schemas/sitemap/0.9}"
 
@@ -64,7 +80,9 @@ def read(path, build=None):
                 if build and (reply.headers.get("X-Mai-Build") != build
                               or reply.headers.get("X-Mai-Refresh") not in {"stored", "verified"}):
                     raise RuntimeError(f"{path}: the Worker did not confirm this publication")
-                limit = MAX_MEDIA_BYTES if path in VISITOR_MEDIA else MAX_BYTES
+                limit = MAX_IMAGE_BYTES if path in VISITOR_MEDIA else MAX_BYTES
+                if path == RECORDING:
+                    limit = MAX_AUDIO_BYTES
                 content = reply.read(limit + 1)
                 if len(content) > limit:
                     raise RuntimeError(f"{path}: resource exceeds the preview limit")
@@ -147,9 +165,12 @@ def refresh(path, build):
     if path in VISITOR_MEDIA:
         if mime != VISITOR_MEDIA[path] or not (
             (mime == "image/jpeg" and body.startswith(b"\xff\xd8\xff")) or
-            (mime == "image/webp" and body[:4] == b"RIFF" and body[8:12] == b"WEBP")
+            (mime == "image/png" and body.startswith(b"\x89PNG\r\n\x1a\n")) or
+            (mime == "image/webp" and body[:4] == b"RIFF" and body[8:12] == b"WEBP") or
+            (mime == "audio/mp4" and len(body) >= 16 and body[4:8] == b"ftyp" and
+             16 <= int.from_bytes(body[:4], "big") <= len(body))
         ):
-            raise RuntimeError(f"{path}: expected a published {VISITOR_MEDIA[path]} image")
+            raise RuntimeError(f"{path}: expected a published {VISITOR_MEDIA[path]} file")
         return set()
     if path.endswith(".rsc"):
         allowed = {"text/x-component"}
@@ -177,7 +198,8 @@ def warm(build, expected_index, generation, scope):
     pages, index = discovery(build)
     if expected_index != index:
         raise RuntimeError("The official sitemap changed while preparing the refresh")
-    targets = LANDING
+    # Scheduled news announcements can become public between site deployments.
+    targets = LANDING | (pages & NEWS)
     if scope == "visitors":
         targets = LANDING | (pages & VISITOR)
     elif scope == "all":
@@ -208,7 +230,10 @@ def warm(build, expected_index, generation, scope):
     summary = f"Verified {len(documents) + 1} documents for build {build}"
     if scope != "heartbeat":
         media_count = len(assets & VISITOR_MEDIA.keys())
-        summary += f", {len(assets) - media_count} browser files and {media_count} public images"
+        image_count = media_count - int(RECORDING in assets)
+        summary += f", {len(assets) - media_count} browser files, {image_count} public images"
+        if RECORDING in assets:
+            summary += " and 1 audio recording"
     print(summary + ".")
 
 
